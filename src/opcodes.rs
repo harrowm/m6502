@@ -149,6 +149,8 @@ pub enum Mnemonic {
     NOP1,
     /// A NOP that is three bytes long and takes four cycles.
     NOP3,
+    /// A NOP that is three bytes long and takes three cycles (it only fetches).
+    NOP3Short,
 }
 
 impl core::fmt::Display for Mnemonic {
@@ -159,7 +161,7 @@ impl core::fmt::Display for Mnemonic {
             SMB(n) => write!(f, "SMB{n}"),
             BBR(n) => write!(f, "BBR{n}"),
             BBS(n) => write!(f, "BBS{n}"),
-            NOP1 | NOP3 => f.write_str("NOP"),
+            NOP1 | NOP3 | NOP3Short => f.write_str("NOP"),
             other => write!(f, "{other:?}"),
         }
     }
@@ -263,7 +265,7 @@ pub const OPCODES: [(Mnemonic, Mode); 256] = [
 /// does something defined: there are no `JAM`s. The unused ones are NOPs of
 /// various lengths.
 #[rustfmt::skip]
-pub const CMOS_OPCODES: [(Mnemonic, Mode); 256] = [
+pub const WDC_OPCODES: [(Mnemonic, Mode); 256] = [
     // 0x00
     op(BRK, Implied), op(ORA, IndirectX), op(NOP, Immediate), op(NOP1, Implied),
     op(TSB, ZeroPage), op(ORA, ZeroPage), op(ASL, ZeroPage), op(RMB(0), ZeroPage),
@@ -346,6 +348,50 @@ pub const CMOS_OPCODES: [(Mnemonic, Mode); 256] = [
     op(NOP3, Absolute), op(SBC, AbsoluteX), op(INC, AbsoluteX), op(BBS(7), ZeroPageRelative),
 ];
 
+/// The WDC table under its older name: the one the datasheet describes.
+pub const CMOS_OPCODES: [(Mnemonic, Mode); 256] = WDC_OPCODES;
+
+/// The Rockwell 65C02: the WDC chip without `WAI` and `STP`.
+pub const ROCKWELL_OPCODES: [(Mnemonic, Mode); 256] = without(WDC_OPCODES, true, false);
+
+/// The Synertek 65C02 (also sold as the 65SC02): without `WAI` and `STP`, and
+/// without the bit instructions `RMB`, `SMB`, `BBR` and `BBS` either.
+pub const SYNERTEK_OPCODES: [(Mnemonic, Mode); 256] = without(WDC_OPCODES, false, false);
+
+/// `table` with the instructions a chip lacks replaced by what the real chip
+/// does with those opcodes (the SingleStepTests show it): NOPs of various
+/// shapes. `WAI` and `STP` ($CB and $DB) become a NOP and a two-byte NOP; the
+/// bit instructions, in the $x7 and $xF columns, become NOPs whose shape
+/// depends on the row.
+const fn without(
+    mut table: [(Mnemonic, Mode); 256],
+    bit_instructions: bool,
+    wai_and_stp: bool,
+) -> [(Mnemonic, Mode); 256] {
+    if !wai_and_stp {
+        table[0xCB] = (NOP, Implied);
+        table[0xDB] = (NOP, ZeroPageX);
+    }
+    if !bit_instructions {
+        let mut row = 0;
+        while row < 16 {
+            let even = row % 2 == 0;
+            table[row * 16 + 0x7] = if even {
+                (NOP, ZeroPage)
+            } else {
+                (NOP, ZeroPageX)
+            };
+            table[row * 16 + 0xF] = if even {
+                (NOP3Short, Absolute)
+            } else {
+                (NOP3, Absolute)
+            };
+            row += 1;
+        }
+    }
+    table
+}
+
 /// What an instruction does with the memory location it addresses. This
 /// decides the exact sequence of bus cycles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -367,5 +413,35 @@ impl Mnemonic {
             | RMB(_) | SMB(_) => Access::ReadModifyWrite,
             _ => Access::Read,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The tables are built when the crate is compiled, so the code that builds
+    // them never runs in a test unless it is called here too.
+    #[test]
+    fn the_tables_can_be_built_at_run_time_too() {
+        assert_eq!(op(LDA, Immediate), (LDA, Immediate));
+        assert_eq!(without(WDC_OPCODES, true, true), WDC_OPCODES);
+        assert_eq!(without(WDC_OPCODES, true, false), ROCKWELL_OPCODES);
+        assert_eq!(without(WDC_OPCODES, false, false), SYNERTEK_OPCODES);
+    }
+
+    #[test]
+    fn what_the_chips_without_the_bit_instructions_do_with_their_opcodes() {
+        // Each row's $x7 is a NOP that reads a zero-page byte (rows 0, 2, ...) or
+        // an indexed one (rows 1, 3, ...); each $xF a three-byte NOP.
+        assert_eq!(SYNERTEK_OPCODES[0x07], (NOP, ZeroPage));
+        assert_eq!(SYNERTEK_OPCODES[0x17], (NOP, ZeroPageX));
+        assert_eq!(SYNERTEK_OPCODES[0x0F], (NOP3Short, Absolute));
+        assert_eq!(SYNERTEK_OPCODES[0x1F], (NOP3, Absolute));
+        assert_eq!(ROCKWELL_OPCODES[0x07], WDC_OPCODES[0x07]);
+        // WAI and STP are the WDC chip's alone.
+        assert_eq!(WDC_OPCODES[0xCB], (WAI, Implied));
+        assert_eq!(ROCKWELL_OPCODES[0xCB], (NOP, Implied));
+        assert_eq!(SYNERTEK_OPCODES[0xDB], (NOP, ZeroPageX));
     }
 }

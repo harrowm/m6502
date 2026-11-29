@@ -42,7 +42,9 @@ pub mod variant;
 pub use bus::{Bus, RamBus};
 pub use model::{AnyCpu, Model, NotImplemented};
 pub use registers::{Registers, flags};
-pub use variant::{Mos6510, Nmos, Ricoh2A03, Variant, Wdc65C02};
+pub use variant::{
+    Mos65SC02, Mos6510, Nmos, Ricoh2A03, Rockwell65C02, Synertek65C02, Variant, Wdc65C02,
+};
 
 use opcodes::{Mnemonic, Mode};
 
@@ -112,10 +114,12 @@ impl<V: Variant> Cpu<V> {
     pub fn reset(&mut self, bus: &mut impl Bus) {
         self.jammed = false;
         self.waiting = false;
-        self.read(bus, self.regs.pc);
-        self.read(bus, self.regs.pc);
+        // RDY has no effect while the chip is being reset, so these reads do
+        // not wait for it.
+        self.read_ignoring_rdy(bus, self.regs.pc);
+        self.read_ignoring_rdy(bus, self.regs.pc);
         for _ in 0..3 {
-            self.read(bus, registers::STACK_PAGE | self.regs.sp as u16);
+            self.read_ignoring_rdy(bus, registers::STACK_PAGE | self.regs.sp as u16);
             self.regs.sp = self.regs.sp.wrapping_sub(1);
         }
         self.regs.set_flag(flags::IRQ_DISABLE, true);
@@ -123,7 +127,9 @@ impl<V: Variant> Cpu<V> {
             self.regs.set_flag(flags::DECIMAL, false);
         }
         self.irq_disable_at_poll = true;
-        self.regs.pc = self.read_u16(bus, RESET_VECTOR);
+        let low = self.read_ignoring_rdy(bus, RESET_VECTOR);
+        let high = self.read_ignoring_rdy(bus, RESET_VECTOR + 1);
+        self.regs.pc = u16::from_le_bytes([low, high]);
     }
 
     /// Run one instruction, or one interrupt-entry sequence if an interrupt
@@ -180,7 +186,7 @@ impl<V: Variant> Cpu<V> {
     }
 
     fn execute_next_instruction(&mut self, bus: &mut impl Bus) {
-        let opcode = self.fetch(bus);
+        let opcode = self.fetch_opcode(bus);
         let (mnemonic, mode) = V::decode(opcode);
         let irq_disable_before = self.regs.flag(flags::IRQ_DISABLE);
 
@@ -210,6 +216,9 @@ impl<V: Variant> Cpu<V> {
                 self.fetch_u16(bus);
                 self.dummy_read(bus, self.regs.pc.wrapping_sub(1));
             }
+            NOP3Short => {
+                self.fetch_u16(bus);
+            }
             BRK => self.brk(bus),
             JSR => self.jsr(bus),
             RTS => self.rts(bus),
@@ -227,13 +236,52 @@ impl<V: Variant> Cpu<V> {
     // ---- Bus helpers: each one is exactly one clock cycle -----------------
 
     fn read(&mut self, bus: &mut impl Bus, addr: u16) -> u8 {
+        self.wait_while_not_ready(bus, addr, false);
+        self.read_ignoring_rdy(bus, addr)
+    }
+
+    /// A read cycle that does not wait for RDY (used by reset).
+    fn read_ignoring_rdy(&mut self, bus: &mut impl Bus, addr: u16) -> u8 {
         self.cycles += 1;
-        bus.read(addr)
+        let value = bus.read(addr);
+        self.sample_so(bus);
+        value
     }
 
     fn write(&mut self, bus: &mut impl Bus, addr: u16, value: u8) {
+        self.wait_while_not_ready(bus, addr, true);
         self.cycles += 1;
         bus.write(addr, value);
+        self.sample_so(bus);
+    }
+
+    /// The read cycle that fetches an opcode: SYNC is high.
+    fn fetch_opcode(&mut self, bus: &mut impl Bus) -> u8 {
+        self.wait_while_not_ready(bus, self.regs.pc, false);
+        self.cycles += 1;
+        let value = bus.read_opcode(self.regs.pc);
+        self.sample_so(bus);
+        self.regs.pc = self.regs.pc.wrapping_add(1);
+        value
+    }
+
+    /// While RDY is low, spend clock cycles waiting. The NMOS chips only wait
+    /// before a read; the 65C02 waits before a write as well.
+    fn wait_while_not_ready(&mut self, bus: &mut impl Bus, addr: u16, write: bool) {
+        if write && !V::CMOS {
+            return;
+        }
+        while !bus.rdy() {
+            self.cycles += 1;
+            bus.stalled(addr, write);
+        }
+    }
+
+    /// A falling edge on SO sets the V flag.
+    fn sample_so(&mut self, bus: &mut impl Bus) {
+        if bus.take_so_edge() {
+            self.regs.set_flag(flags::OVERFLOW, true);
+        }
     }
 
     /// Read the byte at PC and advance PC (opcodes and operand bytes).

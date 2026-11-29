@@ -8,7 +8,9 @@
 use core::fmt;
 
 use crate::registers::Registers;
-use crate::variant::{Mos6510, Nmos, Ricoh2A03, Variant, Wdc65C02};
+use crate::variant::{
+    Mos65SC02, Mos6510, Nmos, Ricoh2A03, Rockwell65C02, Synertek65C02, Variant, Wdc65C02,
+};
 use crate::{Bus, Cpu};
 
 /// A 6502-family chip.
@@ -23,14 +25,15 @@ pub enum Model {
     Mos6510,
     /// The Ricoh 2A03 of the NES (and the PAL 2A07). Implemented.
     Ricoh2A03,
-    /// The Synertek 65C02, the CMOS 6502 with extra instructions.
+    /// The Synertek 65C02, the CMOS 6502 with extra instructions. Implemented.
     Synertek65C02,
     /// The Rockwell 65C02, which adds the bit instructions `RMB`, `SMB`,
-    /// `BBR` and `BBS`.
+    /// `BBR` and `BBS`. Implemented.
     Rockwell65C02,
     /// The WDC 65C02, which adds those and `WAI` and `STP`. Implemented.
     Wdc65C02,
     /// The 65SC02 family (GTE, CMD): CMOS without the bit instructions.
+    /// Implemented (as the Synertek chip, whose data it is tested with).
     Mos65SC02,
     /// The Hudson HuC6280 of the PC Engine: a 65C02 with a bank mapper.
     Hudson6280,
@@ -71,9 +74,9 @@ impl Model {
 
     /// Can [`AnyCpu::new`] make this chip?
     pub fn is_implemented(self) -> bool {
-        matches!(
+        !matches!(
             self,
-            Model::Nmos6502 | Model::Mos6510 | Model::Ricoh2A03 | Model::Wdc65C02
+            Model::Nmos6502RevA | Model::Hudson6280 | Model::Wdc65C816
         )
     }
 }
@@ -105,6 +108,9 @@ pub enum AnyCpu {
     Mos6510(Cpu<Mos6510>),
     Ricoh2A03(Cpu<Ricoh2A03>),
     Wdc65C02(Cpu<Wdc65C02>),
+    Rockwell65C02(Cpu<Rockwell65C02>),
+    Synertek65C02(Cpu<Synertek65C02>),
+    Mos65SC02(Cpu<Mos65SC02>),
 }
 
 /// Run `$body` with `$cpu` bound to whichever CPU is inside.
@@ -115,6 +121,9 @@ macro_rules! each {
             AnyCpu::Mos6510($cpu) => $body,
             AnyCpu::Ricoh2A03($cpu) => $body,
             AnyCpu::Wdc65C02($cpu) => $body,
+            AnyCpu::Rockwell65C02($cpu) => $body,
+            AnyCpu::Synertek65C02($cpu) => $body,
+            AnyCpu::Mos65SC02($cpu) => $body,
         }
     };
 }
@@ -140,6 +149,9 @@ impl AnyCpu {
             Model::Mos6510 => Ok(AnyCpu::Mos6510(Cpu::default())),
             Model::Ricoh2A03 => Ok(AnyCpu::Ricoh2A03(Cpu::default())),
             Model::Wdc65C02 => Ok(AnyCpu::Wdc65C02(Cpu::default())),
+            Model::Rockwell65C02 => Ok(AnyCpu::Rockwell65C02(Cpu::default())),
+            Model::Synertek65C02 => Ok(AnyCpu::Synertek65C02(Cpu::default())),
+            Model::Mos65SC02 => Ok(AnyCpu::Mos65SC02(Cpu::default())),
             other => Err(NotImplemented(other)),
         }
     }
@@ -184,6 +196,9 @@ const _: () = {
     assert!(matches!(Mos6510::MODEL, Model::Mos6510));
     assert!(matches!(Ricoh2A03::MODEL, Model::Ricoh2A03));
     assert!(matches!(Wdc65C02::MODEL, Model::Wdc65C02));
+    assert!(matches!(Rockwell65C02::MODEL, Model::Rockwell65C02));
+    assert!(matches!(Synertek65C02::MODEL, Model::Synertek65C02));
+    assert!(matches!(Mos65SC02::MODEL, Model::Mos65SC02));
 };
 
 #[cfg(test)]
@@ -219,15 +234,15 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "the Rockwell 65C02 is not implemented yet")]
+    #[should_panic(expected = "the Hudson HuC6280 is not implemented yet")]
     fn asking_for_an_unimplemented_chip_panics() {
-        AnyCpu::new(Model::Rockwell65C02);
+        AnyCpu::new(Model::Hudson6280);
     }
 
     #[test]
     fn the_error_says_which_chip() {
-        let message = AnyCpu::try_new(Model::Hudson6280).unwrap_err().to_string();
-        assert_eq!(message, "the Hudson HuC6280 is not implemented yet");
+        let message = AnyCpu::try_new(Model::Wdc65C816).unwrap_err().to_string();
+        assert_eq!(message, "the WDC 65C816 is not implemented yet");
     }
 
     #[test]
@@ -240,6 +255,9 @@ mod tests {
             Model::Mos6510,
             Model::Ricoh2A03,
             Model::Wdc65C02,
+            Model::Rockwell65C02,
+            Model::Synertek65C02,
+            Model::Mos65SC02,
         ] {
             let mut bus = RamBus::new();
             bus.memory[0x200..0x200 + program.len()].copy_from_slice(&program);
@@ -251,12 +269,15 @@ mod tests {
                 cpu.step(&mut bus);
             }
             // The 65C02 spends an extra cycle on decimal arithmetic.
-            let extra = u64::from(model == Model::Wdc65C02);
+            let extra = u64::from(!matches!(
+                model,
+                Model::Nmos6502 | Model::Mos6510 | Model::Ricoh2A03
+            ));
             assert_eq!(cpu.cycles(), 7 + 2 + 2 + 2 + 2 + extra);
             results.push(cpu.regs().a);
         }
         // Decimal: 09 + 01 = 10. The 2A03 has no decimal circuit: 09 + 01 = 0A.
-        assert_eq!(results, [0x10, 0x10, 0x0A, 0x10]);
+        assert_eq!(results, [0x10, 0x10, 0x0A, 0x10, 0x10, 0x10, 0x10]);
     }
 
     #[test]

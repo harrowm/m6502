@@ -107,7 +107,7 @@ impl<V: Variant> Cpu<V> {
                     // operand it reads that operand again; with an immediate
                     // one the chip reads a fixed address.
                     let again = match (mode, mnemonic) {
-                        (Mode::Immediate, Mnemonic::ADC) => 0x007F,
+                        (Mode::Immediate, Mnemonic::ADC) => V::ADC_IMMEDIATE_DECIMAL_READ,
                         (Mode::Immediate, _) => 0x0000,
                         _ => operand.addr,
                     };

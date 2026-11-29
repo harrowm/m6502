@@ -17,13 +17,23 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use m6502::{Bus, Cpu, Mos6510, Nmos, Ricoh2A03, Variant, Wdc65C02};
+use m6502::{
+    Bus, Cpu, Mos65SC02, Mos6510, Nmos, Ricoh2A03, Rockwell65C02, Synertek65C02, Variant, Wdc65C02,
+};
 use serde::Deserialize;
 
 const NMOS_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/65x02/6502/v1");
 const WDC_DIR: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../testdata/65x02/wdc65c02/v1"
+);
+const ROCKWELL_DIR: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../testdata/65x02/rockwell65c02/v1"
+);
+const SYNERTEK_DIR: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../testdata/65x02/synertek65c02/v1"
 );
 const NES_DIR: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -226,4 +236,22 @@ fn single_step_tests_ricoh_2a03() {
 #[test]
 fn single_step_tests_wdc_65c02() {
     run_suite::<Wdc65C02>(WDC_DIR);
+}
+
+/// The Rockwell 65C02: the WDC chip without `WAI` and `STP`.
+#[test]
+fn single_step_tests_rockwell_65c02() {
+    run_suite::<Rockwell65C02>(ROCKWELL_DIR);
+}
+
+/// The Synertek 65C02: no bit instructions and no `WAI` or `STP`.
+#[test]
+fn single_step_tests_synertek_65c02() {
+    run_suite::<Synertek65C02>(SYNERTEK_DIR);
+}
+
+/// The 65SC02 has the Synertek chip's instruction set (and no data of its own).
+#[test]
+fn single_step_tests_65sc02() {
+    run_suite::<Mos65SC02>(SYNERTEK_DIR);
 }

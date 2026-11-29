@@ -4,7 +4,9 @@
 //! instruction; these cover what happens around interrupts and the
 //! well-known behaviours people rely on.
 
-use m6502::{Bus, Cpu, Nmos, RamBus, Variant, Wdc65C02, flags};
+use m6502::{
+    Bus, Cpu, Mos65SC02, Nmos, RamBus, Rockwell65C02, Synertek65C02, Variant, Wdc65C02, flags,
+};
 
 const START: u16 = 0x0200;
 
@@ -267,4 +269,79 @@ fn the_undefined_opcodes_are_nops_not_lockups() {
     cmos.step(&mut bus);
     assert_eq!(cmos.regs.x, 1);
     assert_eq!(cmos.regs.pc, START + 3);
+}
+
+// ---- The 65C02 makers differ in which extra instructions they have ---------------
+
+/// Run `program` for `steps` instructions on a fresh `V` with `$10` = `memory`.
+fn run<V: Variant>(program: &[u8], memory: u8, steps: usize) -> (Cpu<V>, Traced) {
+    let mut bus = Traced::new(program);
+    bus.ram.memory[0x10] = memory;
+    let mut cpu = start::<V>(&mut bus);
+    for _ in 0..steps {
+        cpu.step(&mut bus);
+    }
+    (cpu, bus)
+}
+
+#[test]
+fn wai_and_stp_exist_only_on_the_wdc_chip() {
+    // $CB and $DB: WAI and STP on the WDC chip. On the others they are a
+    // one-byte and a two-byte NOP, and the program carries on.
+    let program = [0xCB, 0xDB, 0x00, 0xE8]; // CB, DB 00, INX
+    let (wdc, _) = run::<Wdc65C02>(&program, 0, 3);
+    assert_eq!(wdc.regs.pc, START + 1, "the WDC chip is waiting at the WAI");
+    let (rockwell, _) = run::<Rockwell65C02>(&program, 0, 3);
+    let (synertek, _) = run::<Synertek65C02>(&program, 0, 3);
+    let (sc02, _) = run::<Mos65SC02>(&program, 0, 3);
+    for cpu in [rockwell.regs, synertek.regs, sc02.regs] {
+        assert_eq!((cpu.pc, cpu.x), (START + 4, 1));
+    }
+}
+
+#[test]
+fn the_bit_instructions_exist_on_the_rockwell_and_wdc_chips_only() {
+    // RMB0 $10 clears bit 0 of $10.
+    let (wdc, bus) = run::<Wdc65C02>(&[0x07, 0x10], 0xFF, 1);
+    assert_eq!((bus.ram.memory[0x10], wdc.regs.pc), (0xFE, START + 2));
+    let (_, bus) = run::<Rockwell65C02>(&[0x07, 0x10], 0xFF, 1);
+    assert_eq!(bus.ram.memory[0x10], 0xFE);
+    // On the Synertek chip it is a NOP that leaves memory alone.
+    let (synertek, bus) = run::<Synertek65C02>(&[0x07, 0x10], 0xFF, 1);
+    assert_eq!((bus.ram.memory[0x10], synertek.regs.pc), (0xFF, START + 2));
+    let (sc02, bus) = run::<Mos65SC02>(&[0x07, 0x10], 0xFF, 1);
+    assert_eq!((bus.ram.memory[0x10], sc02.regs.pc), (0xFF, START + 2));
+
+    // BBR0 $10,+5 branches when bit 0 is clear.
+    let branch = [0x0F, 0x10, 0x05];
+    let (wdc, _) = run::<Wdc65C02>(&branch, 0x00, 1);
+    assert_eq!(wdc.regs.pc, START + 3 + 5);
+    let (synertek, _) = run::<Synertek65C02>(&branch, 0x00, 1);
+    assert_eq!(
+        synertek.regs.pc,
+        START + 3,
+        "a three-byte NOP, not a branch"
+    );
+}
+
+#[test]
+fn the_extra_instructions_every_65c02_has_are_on_all_the_makers() {
+    // STZ $10: the Rockwell, Synertek and WDC chips all have it.
+    let memory = 0xFFu8;
+    assert_eq!(
+        run::<Wdc65C02>(&[0x64, 0x10], memory, 1).1.ram.memory[0x10],
+        0
+    );
+    assert_eq!(
+        run::<Rockwell65C02>(&[0x64, 0x10], memory, 1).1.ram.memory[0x10],
+        0
+    );
+    assert_eq!(
+        run::<Synertek65C02>(&[0x64, 0x10], memory, 1).1.ram.memory[0x10],
+        0
+    );
+    assert_eq!(
+        run::<Mos65SC02>(&[0x64, 0x10], memory, 1).1.ram.memory[0x10],
+        0
+    );
 }

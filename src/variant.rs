@@ -13,7 +13,7 @@
 use core::fmt::Debug;
 
 use crate::model::Model;
-use crate::opcodes::{CMOS_OPCODES, Mnemonic, Mode, OPCODES};
+use crate::opcodes::{Mnemonic, Mode, OPCODES, ROCKWELL_OPCODES, SYNERTEK_OPCODES, WDC_OPCODES};
 
 mod sealed {
     pub trait Sealed {}
@@ -34,6 +34,12 @@ pub trait Variant: sealed::Sealed + Copy + Debug + Default + 'static {
     /// flags, `JMP (a)` no longer wraps in a page, and interrupts clear the D
     /// flag.
     const CMOS: bool = false;
+
+    /// On the CMOS chips decimal `ADC #` spends its extra cycle reading a
+    /// zero-page address that differs from chip to chip (the SingleStepTests
+    /// record it). Unused by the NMOS chips.
+    #[doc(hidden)]
+    const ADC_IMMEDIATE_DECIMAL_READ: u16 = 0x007F;
 
     /// The instruction and addressing mode for an opcode byte.
     #[doc(hidden)]
@@ -68,10 +74,27 @@ pub struct Ricoh2A03;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Wdc65C02;
 
+/// The Rockwell 65C02: the WDC chip without `WAI` and `STP`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rockwell65C02;
+
+/// The Synertek 65C02: the CMOS instruction set without the bit instructions
+/// (`RMB`, `SMB`, `BBR`, `BBS`) or `WAI` and `STP`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Synertek65C02;
+
+/// The 65SC02 (GTE, CMD): the same instruction set as the Synertek 65C02. It
+/// is tested against the Synertek chip's data, as there is none of its own.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Mos65SC02;
+
 impl sealed::Sealed for Nmos {}
 impl sealed::Sealed for Mos6510 {}
 impl sealed::Sealed for Ricoh2A03 {}
 impl sealed::Sealed for Wdc65C02 {}
+impl sealed::Sealed for Rockwell65C02 {}
+impl sealed::Sealed for Synertek65C02 {}
+impl sealed::Sealed for Mos65SC02 {}
 
 impl Variant for Nmos {
     const MODEL: Model = Model::Nmos6502;
@@ -91,6 +114,36 @@ impl Variant for Wdc65C02 {
     const CMOS: bool = true;
 
     fn decode(opcode: u8) -> (Mnemonic, Mode) {
-        CMOS_OPCODES[opcode as usize]
+        WDC_OPCODES[opcode as usize]
+    }
+}
+
+impl Variant for Rockwell65C02 {
+    const MODEL: Model = Model::Rockwell65C02;
+    const CMOS: bool = true;
+    const ADC_IMMEDIATE_DECIMAL_READ: u16 = 0x0059;
+
+    fn decode(opcode: u8) -> (Mnemonic, Mode) {
+        ROCKWELL_OPCODES[opcode as usize]
+    }
+}
+
+impl Variant for Synertek65C02 {
+    const MODEL: Model = Model::Synertek65C02;
+    const CMOS: bool = true;
+    const ADC_IMMEDIATE_DECIMAL_READ: u16 = 0x0056;
+
+    fn decode(opcode: u8) -> (Mnemonic, Mode) {
+        SYNERTEK_OPCODES[opcode as usize]
+    }
+}
+
+impl Variant for Mos65SC02 {
+    const MODEL: Model = Model::Mos65SC02;
+    const CMOS: bool = true;
+    const ADC_IMMEDIATE_DECIMAL_READ: u16 = 0x0056;
+
+    fn decode(opcode: u8) -> (Mnemonic, Mode) {
+        SYNERTEK_OPCODES[opcode as usize]
     }
 }

@@ -8,21 +8,22 @@ A cycle-accurate 6502 core for emulators, in Rust.
   read-modify-write instruction). Because each access is one clock cycle, your
   machine can advance its video, timers and sound inside `Bus::read` and
   `Bus::write` and stay in step with the processor.
-* **Tested against the real thing's behaviour.** It passes Tom Harte's
-  SingleStepTests (millions of cases, including the bus cycle of every step) for
-  each chip, Klaus Dormann's functional, 65C02 extended-opcode and interrupt
-  tests and Bruce Clark's decimal-mode test, and its opcode table and
-  instruction times are checked against the WDC W65C02S datasheet. The
-  undocumented NMOS opcodes are implemented.
+* **Tested against established suites** (see [Testing](#testing)): Tom Harte's
+  SingleStepTests for every chip (about 2.5 million cases each, checking the bus
+  activity of every cycle), Klaus Dormann's functional, 65C02 extended-opcode
+  and interrupt tests, Bruce Clark's decimal-mode test, and the WDC W65C02S
+  datasheet. The undocumented NMOS opcodes are implemented.
 * **Several chips.** The NMOS 6502 (Acorn Atom, Electron, BBC Model B, Apple II,
-  PET, Atari...), the 6510 of the Commodore 64, the Ricoh 2A03 of the NES and
-  the WDC 65C02 (BBC Master and later machines). Pick the chip at compile time
-  (`Cpu<V>`) or at run time (`AnyCpu`).
-* **`no_std`**, no `unsafe`, no dependencies. Optional `serde` support saves and
-  restores a CPU.
+  PET, Atari...), the 6510 of the Commodore 64, the Ricoh 2A03 of the NES, and
+  the CMOS 65C02 from WDC, Rockwell and Synertek (and the 65SC02). Pick the chip
+  at compile time (`Cpu<V>`) or at run time (`AnyCpu`).
+* **Fast.** Over a thousand times the speed of a 1 MHz 6502 on an Apple M4 (see
+  [Speed](#speed)).
+* **`no_std`**, no `unsafe`, no required dependencies. Optional `serde` support
+  saves and restores a CPU.
 * Interrupts are modelled closely: NMI edges, level-triggered IRQ, the one
-  instruction delay after `CLI`, `SEI` and `PLP`, and an NMI that hijacks a
-  `BRK` or IRQ in progress.
+  instruction delay after `CLI`, `SEI` and `PLP`, and (on the NMOS chips) an NMI
+  that hijacks a `BRK` or IRQ in progress.
 
 ## A first program
 
@@ -169,13 +170,15 @@ The chips so far:
 | `Nmos` | MOS 6502 (and 6502A/B, 6512, 6503, 6507) | Atom, Electron, BBC B, Apple II, PET, Atari | the reference |
 | `Mos6510` | MOS 6510 | Commodore 64 | same core; its I/O port at `$00`/`$01` is for your `Bus` |
 | `Ricoh2A03` | Ricoh 2A03 / 2A07 | NES, Famicom | `ADC` and `SBC` are always binary |
-| `Wdc65C02` | WDC 65C02 (W65C02S) | BBC Master, Apple IIc/IIe, many others | the CMOS instruction set (`BRA`, `STZ`, `PHX`, `TSB`, `RMB`, `BBR`, `WAI`, `STP`...), valid decimal flags, fixed `JMP (a)`, `D` cleared by interrupts |
+| `Wdc65C02` | WDC 65C02 (W65C02S) | the BBC Master family, Apple IIc and enhanced IIe, many later machines | the CMOS instruction set (`BRA`, `STZ`, `PHX`, `TSB`, `RMB`, `BBR`, `WAI`, `STP`...), valid decimal flags, fixed `JMP (a)`, `D` cleared by interrupts, no NMI hijack of `BRK` |
+| `Rockwell65C02` | Rockwell 65C02 | | the WDC chip without `WAI` and `STP` |
+| `Synertek65C02` | Synertek 65C02 | | also without the bit instructions (`RMB`, `SMB`, `BBR`, `BBS`); the opcodes become NOPs |
+| `Mos65SC02` | 65SC02 (GTE, CMD) | | the same instruction set as the Synertek chip; tested with its data, as there is none of its own |
 
 ### Picking the chip at run time
 
 `Model` lists every 6502-family chip, including ones that are not implemented
-yet (the Rockwell and Synertek 65C02s, the 65SC02, the HuC6280, the 65C816).
-`AnyCpu` builds one from a
+yet (the earliest 6502, the HuC6280 and the 65C816). `AnyCpu` builds one from a
 `Model`. It **panics** for a chip that is not implemented, so a missing chip
 can never quietly run as the wrong one; `try_new` returns an error instead.
 
@@ -187,9 +190,80 @@ assert_eq!(cpu.model(), Model::Ricoh2A03);
 
 assert!(Model::Mos6510.is_implemented());
 assert!(Model::Wdc65C02.is_implemented());
-assert!(!Model::Rockwell65C02.is_implemented());
-assert!(AnyCpu::try_new(Model::Rockwell65C02).is_err());
+assert!(!Model::Hudson6280.is_implemented());
+assert!(AnyCpu::try_new(Model::Hudson6280).is_err());
 ```
+
+## The control pins: SYNC, RDY and SO
+
+Beyond `IRQ` and `NMI`, the chip has three control pins that machines use. They
+are optional methods on `Bus` with do-nothing defaults, so a machine that ignores
+them pays nothing (the benchmark below is unchanged by them).
+
+| Pin | Method | What it does | Who uses it |
+|---|---|---|---|
+| `SYNC` | `read_opcode(addr)` | called instead of `read` for the cycle that fetches an opcode | debuggers and tracers, and hooks such as fast tape loading |
+| `RDY` | `rdy()` and `stalled(addr, write)` | while `rdy()` is false the processor waits, one clock cycle at a time, and calls `stalled` for each | video chips and DMA that steal cycles: the C64's VIC-II, the Atari's ANTIC, the NES, the Atari 2600's TIA |
+| `SO` | `take_so_edge()` | a falling edge sets the V flag, in the cycle it arrives | the Commodore 1541 disk drive (`BVC *` waits for it) |
+
+```rust
+use m6502::{Bus, Cpu, RamBus};
+
+/// A machine whose video chip holds RDY low for the first 20 cycles of every 100.
+struct Machine {
+    ram: RamBus,
+    clock: u64,
+    opcode_fetches: u32,
+}
+
+impl Bus for Machine {
+    fn read(&mut self, addr: u16) -> u8 {
+        self.clock += 1;
+        self.ram.read(addr)
+    }
+    fn write(&mut self, addr: u16, value: u8) {
+        self.clock += 1;
+        self.ram.write(addr, value)
+    }
+    fn read_opcode(&mut self, addr: u16) -> u8 {
+        self.opcode_fetches += 1; // SYNC: count instructions
+        self.read(addr)
+    }
+    fn rdy(&mut self) -> bool {
+        self.clock % 100 >= 20
+    }
+}
+
+let mut machine = Machine { ram: RamBus::new(), clock: 0, opcode_fetches: 0 };
+machine.ram.memory[0x0200..0x0300].fill(0xEA); // NOPs
+let mut cpu = Cpu::new();
+cpu.regs.pc = 0x0200;
+while cpu.cycles < 1000 {
+    cpu.step(&mut machine);
+}
+// Every clock cycle is counted, whether the processor ran or waited, and the
+// video chip's share is lost: only about 80 cycles in 100 are the program's.
+assert_eq!(cpu.cycles, machine.clock);
+assert!(machine.opcode_fetches < 450);
+```
+
+Details that matter:
+
+* **The NMOS chips (6502, 6510, 2A03) only wait before a read.** A write always
+  goes ahead. The 65C02 waits before every cycle, writes included (as its
+  datasheet says).
+* **A waiting cycle repeats the pending read**, as the real address bus does, so
+  the default `stalled` calls `read` and throws the result away. That also makes
+  time pass in a machine that ticks its devices in `read`. Override `stalled` if
+  repeated reads would have effects you do not want, or to count the stolen
+  cycles yourself.
+* **RDY has no effect during `reset`.**
+* **`RDY` must go high again as time passes**, or the processor waits forever.
+* **`SYNC` is the fetch of an instruction's opcode only.** The cycles that start
+  an interrupt, an instruction's operand bytes and its data accesses are
+  ordinary reads.
+* **`SO` is sampled after every cycle**, so V changes in the cycle the edge
+  arrives.
 
 ## Disassembling
 
@@ -215,19 +289,103 @@ assert_eq!(second.text, "JMP $0300");
 
 * **Timing of the rest of the machine.** The core knows nothing of video, sound
   or timers; they belong in your `Bus`.
-* **The other 65C02 makers, the HuC6280 and the 65C816.** They are in the
-  `Model` list and will be added; until then they are refused rather than
-  approximated. The Rockwell and Synertek 65C02s differ from the WDC one only in
-  which of the extra instructions they have.
-* **RDY, SYNC and SO pins.** `Bus` has the IRQ and NMI lines only.
+* **The earliest 6502 (no working `ROR`), the HuC6280 and the 65C816.** They are
+  in the `Model` list; until they are written they are refused rather than
+  approximated.
+* **Anything beyond the pins above**: no `BE` (bus enable), `MLB` (memory lock)
+  or `VPB` (vector pull) outputs, and no `PHI1`/`PHI2` clock phases. The core
+  works in whole clock cycles.
+
+## Speed
+
+```sh
+cargo run --release -p m6502 --example bench
+```
+
+runs 200 million emulated cycles of a mixed program (most addressing modes, a
+taken branch, a call and return, a read-modify-write) on each chip and reports
+the best of three runs. On an Apple M4 it manages about 1,140 to 1,390 million
+cycles a second, which is 1,100 to 1,400 times the speed of a 1 MHz 6502:
+
+| Chip | Million cycles a second | Times a 1 MHz 6502 |
+|---|---|---|
+| NMOS 6502 | 1,190 | 1,190 |
+| 6510 | 1,140 | 1,140 |
+| Ricoh 2A03 | 1,380 | 1,380 |
+| WDC 65C02 | 1,250 | 1,250 |
+
+The bus in the benchmark is plain RAM, so this is the core alone. A machine that
+runs its video, sound and timers on every cycle will be slower, and usually
+that is where the time goes.
 
 ## Testing
 
-The integration tests need data that is not in the repository (about 1 GB);
-`scripts/fetch_tests.sh` in the
-[atom-rs repository](https://github.com/harrowm/atom-rs) downloads it. Tests that
-cannot find their data say `SKIPPED` and pass; set `REQUIRE_TEST_DATA=1` to
-make them fail instead.
+### The suites
+
+Nothing here is checked against the author's own idea of how a 6502 behaves.
+Each chip is run against established, independent test suites:
+
+| Suite | What it checks | Chips |
+|---|---|---|
+| [SingleStepTests](https://github.com/SingleStepTests/65x02) (Tom Harte and others) | 10,000 cases for each opcode, about 2.5 million per chip. Each gives the complete registers and memory before and after one instruction **and the address, value and direction of every bus cycle**; we compare all three | NMOS 6502 and 6510 (`6502`), 2A03 (`nes6502`), WDC (`wdc65c02`), Rockwell (`rockwell65c02`), Synertek and 65SC02 (`synertek65c02`) |
+| [Klaus Dormann's functional test](https://github.com/Klaus2m5/6502_65C02_functional_tests) | a 96-million-cycle program that exercises every documented instruction and flag, and traps at the first wrong result | NMOS 6502 |
+| Dormann's 65C02 extended opcodes test | every instruction and addressing mode the 65C02 adds, including the bit instructions, and the changed decimal and `JMP` behaviour; 67 million cycles | WDC, Rockwell |
+| Dormann's interrupt test | IRQ, NMI and `BRK` handling (a prebuilt image from the [mre/mos6502](https://github.com/mre/mos6502) project, with its concurrent BRK-and-NMI check switched off) | NMOS 6502 |
+| Bruce Clark's decimal test | every `ADC` and `SBC` for every pair of operands and both carry values, checking A, N, V, Z and C | NMOS 6502 |
+| The [WDC W65C02S datasheet](https://www.westerndesigncenter.com/wdc/documentation/w65c02s.pdf) | the opcode matrix (all 212 defined opcodes, and that every other opcode is a NOP), and the instruction times of Table 4-1 and Table 7-1 | WDC |
+
+Some behaviour no suite reaches, so the crate's own tests (in `tests/`) cover it:
+
+* `interrupts.rs`: when an NMOS 6502 takes an interrupt, which flags it pushes,
+  the delay after `CLI`/`SEI`/`PLP`, and an NMI arriving during an interrupt
+  entry. The SingleStepTests run one instruction at a time and cannot raise an
+  interrupt at a chosen cycle.
+* `cmos.rs`: each difference between the NMOS and CMOS chips, run on both side
+  by side (decimal flags, `JMP ($xxFF)`, read-modify-write bus traces, the `D`
+  flag after interrupts and reset, an NMI during `BRK`, `BIT #`, the undefined
+  opcodes), and which chips have which of the extra instructions.
+* `pins.rs`: the `SYNC`, `RDY` and `SO` pins, on every chip (which cycles are
+  `SYNC`, waiting costs cycles, the NMOS/65C02 difference over writes, reset
+  ignoring `RDY`, a `BVC *` wait ended by `SO`).
+* `wai_stp.rs`: `WAI` and `STP`, which the SingleStepTests leave out (they cannot
+  be tested one instruction at a time) and Dormann's test is built without.
+* Unit tests for the chip catalogue, the opcode tables and the disassembler, and
+  every example in this README, which is run as a doctest.
+
+Where the real chip and the datasheet disagree, the tests follow the chip (the
+SingleStepTests were recorded from real chips) and say so: opcode `5C` takes 4
+cycles where Table 7-1 says 8, and `INC abs,X` and `DEC abs,X` take 7 cycles
+within a page where the datasheet's notes imply 6.
+
+### Running them
+
+The suites' data is not in this repository (about 1 GB); `scripts/fetch_tests.sh`
+in the [atom-rs repository](https://github.com/harrowm/atom-rs) downloads it into
+`testdata/`. Tests that cannot find their data print `SKIPPED` and pass, so a
+plain `cargo test` always works; set `REQUIRE_TEST_DATA=1` to make a missing file
+a failure instead (continuous integration does).
+
+```sh
+cargo test -p m6502                       # everything
+cargo test -p m6502 --test single_step    # the SingleStepTests, every chip
+OPCODE=a9 cargo test -p m6502 --test single_step -- --nocapture   # one opcode
+cargo test -p m6502 --test dormann -- --nocapture                 # Dormann and Clark
+```
+
+### Coverage
+
+```sh
+cargo install cargo-llvm-cov
+cargo llvm-cov --workspace
+```
+
+Line coverage of this crate is about 95% as `cargo-llvm-cov` reports it, and 99%
+when the copies of the generic code for each chip are merged. Every line the
+tests do not reach is an `unreachable!()` arm that guards against an impossible
+combination of opcode and addressing mode. The atom-rs continuous-integration job
+fails if the crate drops below its floor (currently 95%), and the floor only goes
+up. Coverage shows which code ran, not that it is right: that is what the suites
+above are for.
 
 ## Licence
 

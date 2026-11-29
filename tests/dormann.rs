@@ -13,7 +13,7 @@ mod common;
 
 use std::path::Path;
 
-use m6502::{Bus, Cpu, Nmos, RamBus, Variant, Wdc65C02};
+use m6502::{Bus, Cpu, Nmos, RamBus, Rockwell65C02, Variant, Wdc65C02};
 
 const TEST_DIR: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -189,8 +189,9 @@ fn interrupt_test() {
 /// addressing modes, `JMP` with the page-boundary fix, and the changed
 /// decimal-mode flags. It is built without `WAI` and `STP`, which cannot be
 /// tested by a program that has to keep running: see `wai_stp.rs` for those.
-#[test]
-fn extended_opcodes_test_65c02() {
+/// It uses the bit instructions, so it suits the WDC and Rockwell chips but not
+/// the Synertek one.
+fn extended_opcodes_test<V: Variant>() {
     let image = Path::new(TEST_DIR).join("65C02_extended_opcodes_test.bin");
     if !image.exists() {
         common::skipped(format!(
@@ -205,10 +206,20 @@ fn extended_opcodes_test_65c02() {
 
     let mut bus = RamBus::new();
     load_image(&mut bus.memory[..], &image);
-    let (trap, cycles) = run_until_trap::<Wdc65C02>(&mut bus, START);
+    let (trap, cycles) = run_until_trap::<V>(&mut bus, START);
     assert_eq!(
         trap, SUCCESS,
         "stuck at {trap:#06x}; look this address up in the .lst file to see which check failed"
     );
     eprintln!("65C02 extended opcodes test passed after {cycles} cycles");
+}
+
+#[test]
+fn extended_opcodes_test_wdc_65c02() {
+    extended_opcodes_test::<Wdc65C02>();
+}
+
+#[test]
+fn extended_opcodes_test_rockwell_65c02() {
+    extended_opcodes_test::<Rockwell65C02>();
 }
