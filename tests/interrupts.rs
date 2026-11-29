@@ -332,7 +332,7 @@ fn a_jam_opcode_locks_the_cpu_until_reset() {
 
 #[test]
 fn the_defaults_are_the_power_on_state() {
-    let cpu = Cpu::default();
+    let cpu = Cpu::new();
     assert_eq!(cpu.regs.sp, 0xFD);
     assert!(cpu.regs.flag(flags::IRQ_DISABLE));
     let bus = RamBus::default();

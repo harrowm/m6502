@@ -17,10 +17,14 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use m6502::{Bus, Cpu};
+use m6502::{Bus, Cpu, Mos6510, Nmos, Ricoh2A03, Variant};
 use serde::Deserialize;
 
-const TEST_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/65x02/6502/v1");
+const NMOS_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/65x02/6502/v1");
+const NES_DIR: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../testdata/65x02/nes6502/v1"
+);
 
 /// The processor/memory state as stored in the JSON files.
 #[derive(Deserialize)]
@@ -64,14 +68,14 @@ impl Bus for RecordingBus {
 }
 
 /// Run one test case; `Err` describes the first difference found.
-fn run_case(bus: &mut RecordingBus, case: &TestCase) -> Result<(), String> {
+fn run_case<V: Variant>(bus: &mut RecordingBus, case: &TestCase) -> Result<(), String> {
     let initial = &case.initial;
     for &(addr, value) in &initial.ram {
         bus.memory[addr as usize] = value;
     }
     bus.log.clear();
 
-    let mut cpu = Cpu::new();
+    let mut cpu = Cpu::<V>::default();
     cpu.regs.pc = initial.pc;
     cpu.regs.sp = initial.s;
     cpu.regs.a = initial.a;
@@ -92,7 +96,7 @@ fn run_case(bus: &mut RecordingBus, case: &TestCase) -> Result<(), String> {
     result
 }
 
-fn compare(cpu: &Cpu, bus: &RecordingBus, case: &TestCase) -> Result<(), String> {
+fn compare<V: Variant>(cpu: &Cpu<V>, bus: &RecordingBus, case: &TestCase) -> Result<(), String> {
     let r = &cpu.regs;
     let e = &case.expected;
     let actual = (r.pc, r.sp, r.a, r.x, r.y, r.p);
@@ -125,8 +129,8 @@ fn compare(cpu: &Cpu, bus: &RecordingBus, case: &TestCase) -> Result<(), String>
 }
 
 /// Run every case in one opcode's file. Returns (passed, first failure message).
-fn run_opcode(opcode: u8) -> (usize, Option<String>) {
-    let path = Path::new(TEST_DIR).join(format!("{opcode:02x}.json"));
+fn run_opcode<V: Variant>(dir: &str, opcode: u8) -> (usize, Option<String>) {
+    let path = Path::new(dir).join(format!("{opcode:02x}.json"));
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
     let cases: Vec<TestCase> = serde_json::from_str(&text).expect("valid JSON");
 
@@ -137,7 +141,7 @@ fn run_opcode(opcode: u8) -> (usize, Option<String>) {
     let mut passed = 0;
     let mut first_failure = None;
     for case in &cases {
-        match run_case(&mut bus, case) {
+        match run_case::<V>(&mut bus, case) {
             Ok(()) => passed += 1,
             Err(why) => {
                 first_failure.get_or_insert(format!("  {}: {why}", case.name));
@@ -147,11 +151,11 @@ fn run_opcode(opcode: u8) -> (usize, Option<String>) {
     (passed, first_failure)
 }
 
-#[test]
-fn single_step_tests() {
-    if !Path::new(TEST_DIR).exists() {
+/// Run every opcode's file in `dir` against the chip `V`.
+fn run_suite<V: Variant>(dir: &str) {
+    if !Path::new(dir).exists() {
         common::skipped(format!(
-            "{TEST_DIR} not found. Run scripts/fetch_tests.sh first."
+            "{dir} not found. Run scripts/fetch_tests.sh first."
         ));
         return;
     }
@@ -169,7 +173,7 @@ fn single_step_tests() {
         for _ in 0..threads {
             scope.spawn(|| {
                 while let Some(&opcode) = opcodes.get(next.fetch_add(1, Ordering::SeqCst)) {
-                    let (passed, first_failure) = run_opcode(opcode);
+                    let (passed, first_failure) = run_opcode::<V>(dir, opcode);
                     if let Some(message) = first_failure {
                         let summary = format!("opcode {opcode:02x}: {passed} passed\n{message}");
                         failures.lock().unwrap().push((opcode, summary));
@@ -190,4 +194,22 @@ fn single_step_tests() {
         failures.len(),
         opcodes.len()
     );
+}
+
+/// The NMOS 6502.
+#[test]
+fn single_step_tests() {
+    run_suite::<Nmos>(NMOS_DIR);
+}
+
+/// The 6510 of the Commodore 64 has the 6502's core.
+#[test]
+fn single_step_tests_6510() {
+    run_suite::<Mos6510>(NMOS_DIR);
+}
+
+/// The NES's Ricoh 2A03: a 6502 without decimal mode, with its own test data.
+#[test]
+fn single_step_tests_ricoh_2a03() {
+    run_suite::<Ricoh2A03>(NES_DIR);
 }

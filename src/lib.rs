@@ -1,6 +1,8 @@
-//! The 6502 processor core (NMOS, including the undocumented opcodes).
+#![doc = include_str!("../README.md")]
 //!
-//! ## How cycle accuracy works
+//! # How the core is built
+//!
+//! ### How cycle accuracy works
 //!
 //! [`Cpu::step`] runs one whole instruction. Inside, the code performs the
 //! same bus accesses, in the same order, as the real chip, *including the
@@ -8,7 +10,7 @@
 //! example the extra read when an indexed address crosses a page). Every
 //! access goes through [`Bus`], and each access is one clock cycle.
 //!
-//! The module layout:
+//! ### The module layout
 //!
 //! * [`bus`]: the `Bus` trait the CPU uses to reach memory and devices
 //! * [`registers`]: A, X, Y, SP, PC and the status flags
@@ -17,6 +19,14 @@
 //! * `instructions`: what each instruction does (ALU, loads, shifts, ...)
 //! * `control`: branches, jumps, stack operations and interrupts
 
+#![cfg_attr(not(any(feature = "std", test)), no_std)]
+#![forbid(unsafe_code)]
+
+extern crate alloc;
+
+use core::marker::PhantomData;
+
+#[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
 mod addressing;
@@ -24,21 +34,28 @@ pub mod bus;
 mod control;
 pub mod disasm;
 mod instructions;
+pub mod model;
 pub mod opcodes;
 pub mod registers;
+pub mod variant;
 
 pub use bus::{Bus, RamBus};
+pub use model::{AnyCpu, Model, NotImplemented};
 pub use registers::{Registers, flags};
+pub use variant::{Mos6510, Nmos, Ricoh2A03, Variant};
 
-use opcodes::{Mnemonic, Mode, OPCODES};
+use opcodes::{Mnemonic, Mode};
 
 /// Where the CPU finds the address to jump to for each kind of interrupt.
 pub const NMI_VECTOR: u16 = 0xFFFA;
 pub const RESET_VECTOR: u16 = 0xFFFC;
 pub const IRQ_VECTOR: u16 = 0xFFFE;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Cpu {
+/// A 6502-family processor. The type parameter is the chip (see [`Variant`]);
+/// it defaults to the plain NMOS 6502, so `Cpu` alone means that.
+#[derive(Clone, Debug)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+pub struct Cpu<V: Variant = Nmos> {
     pub regs: Registers,
     /// Total clock cycles executed since this `Cpu` was created.
     pub cycles: u64,
@@ -51,12 +68,27 @@ pub struct Cpu {
     jammed: bool,
     /// Was the last [`Cpu::step`] an interrupt being taken, rather than an
     /// instruction? (For the debugger; not part of the machine's state.)
-    #[serde(skip)]
+    #[cfg_attr(feature = "serde", serde(skip))]
     interrupt_taken: bool,
+    #[cfg_attr(feature = "serde", serde(skip))]
+    variant: PhantomData<V>,
 }
 
-impl Cpu {
+impl Cpu<Nmos> {
+    /// An NMOS 6502 that has just been powered on. For another chip use
+    /// `Cpu::<Ricoh2A03>::default()` and so on.
     pub fn new() -> Self {
+        Self::default()
+    }
+}
+
+impl<V: Variant> Cpu<V> {
+    /// Which chip this is.
+    pub fn model(&self) -> Model {
+        V::MODEL
+    }
+
+    fn power_on() -> Self {
         Cpu {
             regs: Registers {
                 sp: 0xFD,
@@ -67,6 +99,7 @@ impl Cpu {
             irq_disable_at_poll: true,
             jammed: false,
             interrupt_taken: false,
+            variant: PhantomData,
         }
     }
 
@@ -114,7 +147,7 @@ impl Cpu {
 
     fn execute_next_instruction(&mut self, bus: &mut impl Bus) {
         let opcode = self.fetch(bus);
-        let (mnemonic, mode) = OPCODES[opcode as usize];
+        let (mnemonic, mode) = V::decode(opcode);
         let irq_disable_before = self.regs.flag(flags::IRQ_DISABLE);
 
         self.execute(bus, mnemonic, mode);
@@ -194,8 +227,8 @@ impl Cpu {
     }
 }
 
-impl Default for Cpu {
+impl<V: Variant> Default for Cpu<V> {
     fn default() -> Self {
-        Self::new()
+        Self::power_on()
     }
 }

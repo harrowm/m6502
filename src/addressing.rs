@@ -1,7 +1,7 @@
 //! Working out where an instruction's operand lives, one bus cycle at a time.
 
 use super::opcodes::{Access, Mode};
-use super::{Bus, Cpu};
+use super::{Bus, Cpu, Variant};
 
 /// The result of resolving an addressing mode.
 pub(super) struct Operand {
@@ -23,7 +23,7 @@ impl Operand {
     }
 }
 
-impl Cpu {
+impl<V: Variant> Cpu<V> {
     /// Fetch the operand bytes for `mode` and return the effective address,
     /// making every bus access the real chip makes on the way.
     pub(super) fn operand(&mut self, bus: &mut impl Bus, mode: Mode, access: Access) -> Operand {

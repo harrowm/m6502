@@ -1,0 +1,254 @@
+//! A catalogue of 6502-family chips, and a CPU you can pick at run time.
+//!
+//! [`Model`] names the chips that exist. Not all of them are implemented yet;
+//! [`Model::is_implemented`] says which. Asking for one that is not with
+//! [`AnyCpu::new`] panics, so a missing chip cannot quietly run as the wrong
+//! one; [`AnyCpu::try_new`] returns an error instead.
+
+use core::fmt;
+
+use crate::registers::Registers;
+use crate::variant::{Mos6510, Nmos, Ricoh2A03, Variant};
+use crate::{Bus, Cpu};
+
+/// A 6502-family chip.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Model {
+    /// The NMOS MOS 6502 and its pin and speed variants. Implemented.
+    Nmos6502,
+    /// The earliest 6502s (1975), in which `ROR` did not work.
+    Nmos6502RevA,
+    /// The MOS 6510 of the Commodore 64. Implemented.
+    Mos6510,
+    /// The Ricoh 2A03 of the NES (and the PAL 2A07). Implemented.
+    Ricoh2A03,
+    /// The Synertek 65C02, the CMOS 6502 with extra instructions.
+    Synertek65C02,
+    /// The Rockwell 65C02, which adds the bit instructions `RMB`, `SMB`,
+    /// `BBR` and `BBS`.
+    Rockwell65C02,
+    /// The WDC 65C02, which adds those and `WAI` and `STP`.
+    Wdc65C02,
+    /// The 65SC02 family (GTE, CMD): CMOS without the bit instructions.
+    Mos65SC02,
+    /// The Hudson HuC6280 of the PC Engine: a 65C02 with a bank mapper.
+    Hudson6280,
+    /// The WDC 65C816 (and 65C802): the 16-bit successor, a different core.
+    Wdc65C816,
+}
+
+impl Model {
+    /// Every chip in the catalogue.
+    pub const ALL: &'static [Model] = &[
+        Model::Nmos6502,
+        Model::Nmos6502RevA,
+        Model::Mos6510,
+        Model::Ricoh2A03,
+        Model::Synertek65C02,
+        Model::Rockwell65C02,
+        Model::Wdc65C02,
+        Model::Mos65SC02,
+        Model::Hudson6280,
+        Model::Wdc65C816,
+    ];
+
+    /// The chip's usual name.
+    pub fn name(self) -> &'static str {
+        match self {
+            Model::Nmos6502 => "NMOS 6502",
+            Model::Nmos6502RevA => "NMOS 6502 revision A",
+            Model::Mos6510 => "MOS 6510",
+            Model::Ricoh2A03 => "Ricoh 2A03",
+            Model::Synertek65C02 => "Synertek 65C02",
+            Model::Rockwell65C02 => "Rockwell 65C02",
+            Model::Wdc65C02 => "WDC 65C02",
+            Model::Mos65SC02 => "65SC02",
+            Model::Hudson6280 => "Hudson HuC6280",
+            Model::Wdc65C816 => "WDC 65C816",
+        }
+    }
+
+    /// Can [`AnyCpu::new`] make this chip?
+    pub fn is_implemented(self) -> bool {
+        matches!(self, Model::Nmos6502 | Model::Mos6510 | Model::Ricoh2A03)
+    }
+}
+
+impl fmt::Display for Model {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.name())
+    }
+}
+
+/// The error from [`AnyCpu::try_new`]: this chip is not implemented (yet).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct NotImplemented(pub Model);
+
+impl fmt::Display for NotImplemented {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "the {} is not implemented yet", self.0)
+    }
+}
+
+impl core::error::Error for NotImplemented {}
+
+/// A CPU whose chip is chosen when the program runs. It does the same as
+/// [`Cpu`], with one extra branch per call. A program that knows its chip
+/// when it is compiled should use `Cpu<V>` directly.
+#[derive(Clone, Debug)]
+pub enum AnyCpu {
+    Nmos(Cpu<Nmos>),
+    Mos6510(Cpu<Mos6510>),
+    Ricoh2A03(Cpu<Ricoh2A03>),
+}
+
+/// Run `$body` with `$cpu` bound to whichever CPU is inside.
+macro_rules! each {
+    ($self:expr, $cpu:ident => $body:expr) => {
+        match $self {
+            AnyCpu::Nmos($cpu) => $body,
+            AnyCpu::Mos6510($cpu) => $body,
+            AnyCpu::Ricoh2A03($cpu) => $body,
+        }
+    };
+}
+
+impl AnyCpu {
+    /// A CPU of the given chip, powered on.
+    ///
+    /// # Panics
+    ///
+    /// If the chip is not implemented (see [`Model::is_implemented`]). Use
+    /// [`AnyCpu::try_new`] to get an error instead.
+    pub fn new(model: Model) -> Self {
+        match Self::try_new(model) {
+            Ok(cpu) => cpu,
+            Err(error) => panic!("m6502: {error}"),
+        }
+    }
+
+    /// A CPU of the given chip, or an error if it is not implemented.
+    pub fn try_new(model: Model) -> Result<Self, NotImplemented> {
+        match model {
+            Model::Nmos6502 => Ok(AnyCpu::Nmos(Cpu::default())),
+            Model::Mos6510 => Ok(AnyCpu::Mos6510(Cpu::default())),
+            Model::Ricoh2A03 => Ok(AnyCpu::Ricoh2A03(Cpu::default())),
+            other => Err(NotImplemented(other)),
+        }
+    }
+
+    /// Which chip this is.
+    pub fn model(&self) -> Model {
+        each!(self, cpu => cpu.model())
+    }
+
+    pub fn regs(&self) -> &Registers {
+        each!(self, cpu => &cpu.regs)
+    }
+
+    pub fn regs_mut(&mut self) -> &mut Registers {
+        each!(self, cpu => &mut cpu.regs)
+    }
+
+    /// Total clock cycles executed so far.
+    pub fn cycles(&self) -> u64 {
+        each!(self, cpu => cpu.cycles)
+    }
+
+    /// See [`Cpu::reset`].
+    pub fn reset(&mut self, bus: &mut impl Bus) {
+        each!(self, cpu => cpu.reset(bus))
+    }
+
+    /// See [`Cpu::step`].
+    pub fn step(&mut self, bus: &mut impl Bus) -> u64 {
+        each!(self, cpu => cpu.step(bus))
+    }
+
+    /// See [`Cpu::took_interrupt`].
+    pub fn took_interrupt(&self) -> bool {
+        each!(self, cpu => cpu.took_interrupt())
+    }
+}
+
+// The catalogue and the constructors must agree.
+const _: () = {
+    assert!(matches!(Nmos::MODEL, Model::Nmos6502));
+    assert!(matches!(Mos6510::MODEL, Model::Mos6510));
+    assert!(matches!(Ricoh2A03::MODEL, Model::Ricoh2A03));
+};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::RamBus;
+
+    #[test]
+    fn the_catalogue_lists_every_chip_once() {
+        for (i, a) in Model::ALL.iter().enumerate() {
+            for b in &Model::ALL[i + 1..] {
+                assert_ne!(a, b);
+            }
+            assert!(!a.name().is_empty());
+        }
+        assert_eq!(Model::ALL.len(), 10);
+    }
+
+    #[test]
+    fn implemented_models_build_and_the_rest_are_refused() {
+        for &model in Model::ALL {
+            match AnyCpu::try_new(model) {
+                Ok(cpu) => {
+                    assert!(model.is_implemented(), "{model} built but is not listed");
+                    assert_eq!(cpu.model(), model);
+                }
+                Err(NotImplemented(refused)) => {
+                    assert!(!model.is_implemented(), "{model} is listed but refused");
+                    assert_eq!(refused, model);
+                }
+            }
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "the WDC 65C02 is not implemented yet")]
+    fn asking_for_an_unimplemented_chip_panics() {
+        AnyCpu::new(Model::Wdc65C02);
+    }
+
+    #[test]
+    fn the_error_says_which_chip() {
+        let message = AnyCpu::try_new(Model::Hudson6280).unwrap_err().to_string();
+        assert_eq!(message, "the Hudson HuC6280 is not implemented yet");
+    }
+
+    #[test]
+    fn a_runtime_cpu_behaves_like_the_fixed_one() {
+        // SED, LDA #$09, CLC, ADC #$01.
+        let program = [0xF8, 0xA9, 0x09, 0x18, 0x69, 0x01];
+        let mut results = Vec::new();
+        for model in [Model::Nmos6502, Model::Mos6510, Model::Ricoh2A03] {
+            let mut bus = RamBus::new();
+            bus.memory[0x200..0x200 + program.len()].copy_from_slice(&program);
+            bus.memory[0xFFFC] = 0x00;
+            bus.memory[0xFFFD] = 0x02;
+            let mut cpu = AnyCpu::new(model);
+            cpu.reset(&mut bus);
+            for _ in 0..4 {
+                cpu.step(&mut bus);
+            }
+            assert_eq!(cpu.cycles(), 7 + 2 + 2 + 2 + 2);
+            results.push(cpu.regs().a);
+        }
+        // Decimal: 09 + 01 = 10. The 2A03 has no decimal circuit: 09 + 01 = 0A.
+        assert_eq!(results, [0x10, 0x10, 0x0A]);
+    }
+
+    #[test]
+    fn registers_can_be_changed_through_the_runtime_cpu() {
+        let mut cpu = AnyCpu::new(Model::Nmos6502);
+        cpu.regs_mut().a = 7;
+        assert_eq!(cpu.regs().a, 7);
+    }
+}

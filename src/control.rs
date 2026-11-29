@@ -3,9 +3,9 @@
 
 use super::opcodes::{Mnemonic, Mode};
 use super::registers::STACK_PAGE;
-use super::{Bus, Cpu, IRQ_VECTOR, NMI_VECTOR, flags};
+use super::{Bus, Cpu, IRQ_VECTOR, NMI_VECTOR, Variant, flags};
 
-impl Cpu {
+impl<V: Variant> Cpu<V> {
     /// Relative branches. 2 cycles if not taken, 3 if taken, 4 if taken and
     /// the destination is on a different page.
     pub(super) fn branch(&mut self, bus: &mut impl Bus, mnemonic: Mnemonic) {

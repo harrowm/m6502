@@ -6,6 +6,8 @@
 //! therefore advance its other chips (timers, video, sound) inside those
 //! methods and stay in lock-step with the processor.
 
+use alloc::boxed::Box;
+
 /// A 16-bit address bus with 8-bit data.
 pub trait Bus {
     /// One read cycle.

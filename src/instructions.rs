@@ -2,14 +2,14 @@
 
 use super::addressing::Operand;
 use super::opcodes::{Access, Mnemonic, Mode};
-use super::{Bus, Cpu, flags};
+use super::{Bus, Cpu, Variant, flags};
 
 /// Undocumented `XAA` and `LXA` OR this "magic" constant into A. The real
 /// value varies between chips and temperature; 0xEE is the one the
 /// SingleStepTests data was generated with.
 const MAGIC_CONSTANT: u8 = 0xEE;
 
-impl Cpu {
+impl<V: Variant> Cpu<V> {
     // ---- Instructions without a memory operand ----------------------------
 
     /// Implied and accumulator instructions: 2 cycles, the second being a
@@ -269,11 +269,17 @@ impl Cpu {
         self.regs.set_zero_negative(register.wrapping_sub(value));
     }
 
+    /// Is `ADC`/`SBC` working in decimal right now? The `D` flag must be set,
+    /// and the chip must have the decimal circuit (the NES's does not).
+    fn decimal_arithmetic(&self) -> bool {
+        V::DECIMAL_MODE && self.regs.flag(flags::DECIMAL)
+    }
+
     /// ADC. In decimal mode (NMOS behaviour) the result is BCD-corrected;
     /// N and V are taken part-way through the correction, and Z comes from
     /// the plain binary sum.
     fn add_with_carry(&mut self, value: u8) {
-        if self.regs.flag(flags::DECIMAL) {
+        if self.decimal_arithmetic() {
             self.add_decimal(value);
         } else {
             self.add_binary(value);
@@ -325,7 +331,7 @@ impl Cpu {
         let a = self.regs.a;
         let borrow_in = !self.regs.flag(flags::CARRY) as i16;
         let binary_result = self.add_binary(!value);
-        if self.regs.flag(flags::DECIMAL) {
+        if self.decimal_arithmetic() {
             let mut low = (a & 0x0F) as i16 - (value & 0x0F) as i16 - borrow_in;
             if low < 0 {
                 low = ((low - 6) & 0x0F) - 0x10;
@@ -347,7 +353,7 @@ impl Cpu {
         let carry_in = self.regs.flag(flags::CARRY);
         let mut result = (anded >> 1) | ((carry_in as u8) << 7);
 
-        if !self.regs.flag(flags::DECIMAL) {
+        if !self.decimal_arithmetic() {
             self.regs.set_zero_negative(result);
             self.regs.set_flag(flags::CARRY, result & 0x40 != 0);
             self.regs

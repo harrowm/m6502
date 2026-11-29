@@ -1,5 +1,6 @@
 //! The programmer-visible registers of the 6502.
 
+#[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 
 /// Bit masks for the processor status register (`P`).
@@ -26,7 +27,8 @@ pub mod flags {
 /// Where the stack lives: page one, `$0100-$01FF`.
 pub const STACK_PAGE: u16 = 0x0100;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct Registers {
     pub a: u8,
     pub x: u8,

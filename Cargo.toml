@@ -2,11 +2,24 @@
 name = "m6502"
 version = "0.1.0"
 edition = "2024"
-description = "A cycle-accurate NMOS 6502 core: every bus access, in order, including the dummy cycles"
-license = "GPL-2.0-only"
+rust-version = "1.85"
+description = "A cycle-accurate 6502 core: every bus access in order, dummy cycles included. NMOS 6502, 6510 and NES 2A03; no_std"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/harrowm/atom-rs"
+readme = "README.md"
+keywords = ["6502", "emulator", "cpu", "retro", "no_std"]
+categories = ["emulators", "no-std"]
+
+[features]
+default = ["std"]
+# Without `std` the crate is `no_std` (it still needs `alloc`).
+std = []
+# Save and restore a `Cpu` and its `Registers` with serde.
+serde = ["dep:serde"]
 
 [dependencies]
-serde = { version = "1.0.229", features = ["derive"] }
+serde = { version = "1.0.229", default-features = false, features = ["derive"], optional = true }
 
 [dev-dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"

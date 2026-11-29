@@ -1,6 +1,11 @@
 //! A disassembler, used by the debugger.
 
-use super::opcodes::{Mode, OPCODES};
+use alloc::format;
+use alloc::string::{String, ToString};
+
+use super::Variant;
+use super::opcodes::Mode;
+use super::variant::Nmos;
 
 /// One disassembled instruction.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -26,9 +31,15 @@ pub fn instruction_length(mode: Mode) -> u16 {
     }
 }
 
-/// Disassemble the instruction at `addr`, fetching bytes with `read`.
+/// Disassemble the instruction at `addr`, fetching bytes with `read`, as the
+/// NMOS 6502 would decode it.
 pub fn disassemble(addr: u16, read: impl Fn(u16) -> u8) -> Instruction {
-    let (mnemonic, mode) = OPCODES[read(addr) as usize];
+    disassemble_for::<Nmos>(addr, read)
+}
+
+/// Like [`disassemble`], for the chip `V`.
+pub fn disassemble_for<V: Variant>(addr: u16, read: impl Fn(u16) -> u8) -> Instruction {
+    let (mnemonic, mode) = V::decode(read(addr));
     let byte = read(addr.wrapping_add(1));
     let word = u16::from_le_bytes([byte, read(addr.wrapping_add(2))]);
 
