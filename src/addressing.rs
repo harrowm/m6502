@@ -57,7 +57,16 @@ impl<V: Variant> Cpu<V> {
                 let base = self.read_zero_page_u16(bus, pointer);
                 self.add_index(bus, base, self.regs.y, access)
             }
-            Mode::Implied | Mode::Accumulator | Mode::Relative | Mode::Indirect => {
+            Mode::ZeroPageIndirect => {
+                let pointer = self.fetch(bus);
+                Operand::at(self.read_zero_page_u16(bus, pointer))
+            }
+            Mode::Implied
+            | Mode::Accumulator
+            | Mode::Relative
+            | Mode::Indirect
+            | Mode::AbsoluteIndirectX
+            | Mode::ZeroPageRelative => {
                 unreachable!("{mode:?} has no memory operand")
             }
         }
@@ -87,7 +96,14 @@ impl<V: Variant> Cpu<V> {
     fn add_index(&mut self, bus: &mut impl Bus, base: u16, index: u8, access: Access) -> Operand {
         let addr = base.wrapping_add(index as u16);
         let page_crossed = (base ^ addr) & 0xFF00 != 0;
-        if page_crossed || access != Access::Read {
+        if V::CMOS {
+            // The CMOS chip re-reads the last instruction byte instead of the
+            // uncorrected address, and a read-modify-write that stays in its
+            // page does not need the extra cycle at all.
+            if page_crossed || access == Access::Write {
+                self.dummy_read(bus, self.regs.pc.wrapping_sub(1));
+            }
+        } else if page_crossed || access != Access::Read {
             let uncorrected = (base & 0xFF00) | (addr & 0x00FF);
             self.dummy_read(bus, uncorrected);
         }

@@ -9,12 +9,15 @@ A cycle-accurate 6502 core for emulators, in Rust.
   machine can advance its video, timers and sound inside `Bus::read` and
   `Bus::write` and stay in step with the processor.
 * **Tested against the real thing's behaviour.** It passes Tom Harte's
-  SingleStepTests (about 2.5 million cases, including the bus cycle of every
-  step), Klaus Dormann's functional and interrupt tests and Bruce Clark's
-  decimal-mode test. The undocumented NMOS opcodes are implemented.
+  SingleStepTests (millions of cases, including the bus cycle of every step) for
+  each chip, Klaus Dormann's functional, 65C02 extended-opcode and interrupt
+  tests and Bruce Clark's decimal-mode test, and its opcode table and
+  instruction times are checked against the WDC W65C02S datasheet. The
+  undocumented NMOS opcodes are implemented.
 * **Several chips.** The NMOS 6502 (Acorn Atom, Electron, BBC Model B, Apple II,
-  PET, Atari...), the 6510 of the Commodore 64 and the Ricoh 2A03 of the NES.
-  Pick the chip at compile time (`Cpu<V>`) or at run time (`AnyCpu`).
+  PET, Atari...), the 6510 of the Commodore 64, the Ricoh 2A03 of the NES and
+  the WDC 65C02 (BBC Master and later machines). Pick the chip at compile time
+  (`Cpu<V>`) or at run time (`AnyCpu`).
 * **`no_std`**, no `unsafe`, no dependencies. Optional `serde` support saves and
   restores a CPU.
 * Interrupts are modelled closely: NMI edges, level-triggered IRQ, the one
@@ -166,11 +169,13 @@ The chips so far:
 | `Nmos` | MOS 6502 (and 6502A/B, 6512, 6503, 6507) | Atom, Electron, BBC B, Apple II, PET, Atari | the reference |
 | `Mos6510` | MOS 6510 | Commodore 64 | same core; its I/O port at `$00`/`$01` is for your `Bus` |
 | `Ricoh2A03` | Ricoh 2A03 / 2A07 | NES, Famicom | `ADC` and `SBC` are always binary |
+| `Wdc65C02` | WDC 65C02 (W65C02S) | BBC Master, Apple IIc/IIe, many others | the CMOS instruction set (`BRA`, `STZ`, `PHX`, `TSB`, `RMB`, `BBR`, `WAI`, `STP`...), valid decimal flags, fixed `JMP (a)`, `D` cleared by interrupts |
 
 ### Picking the chip at run time
 
 `Model` lists every 6502-family chip, including ones that are not implemented
-yet (the 65C02 family, the HuC6280, the 65C816). `AnyCpu` builds one from a
+yet (the Rockwell and Synertek 65C02s, the 65SC02, the HuC6280, the 65C816).
+`AnyCpu` builds one from a
 `Model`. It **panics** for a chip that is not implemented, so a missing chip
 can never quietly run as the wrong one; `try_new` returns an error instead.
 
@@ -181,8 +186,9 @@ let cpu = AnyCpu::new(Model::Ricoh2A03);
 assert_eq!(cpu.model(), Model::Ricoh2A03);
 
 assert!(Model::Mos6510.is_implemented());
-assert!(!Model::Wdc65C02.is_implemented());
-assert!(AnyCpu::try_new(Model::Wdc65C02).is_err());
+assert!(Model::Wdc65C02.is_implemented());
+assert!(!Model::Rockwell65C02.is_implemented());
+assert!(AnyCpu::try_new(Model::Rockwell65C02).is_err());
 ```
 
 ## Disassembling
@@ -209,8 +215,10 @@ assert_eq!(second.text, "JMP $0300");
 
 * **Timing of the rest of the machine.** The core knows nothing of video, sound
   or timers; they belong in your `Bus`.
-* **The 65C02 family and the 65C816.** They are in the `Model` list and will be
-  added; until then they are refused rather than approximated.
+* **The other 65C02 makers, the HuC6280 and the 65C816.** They are in the
+  `Model` list and will be added; until then they are refused rather than
+  approximated. The Rockwell and Synertek 65C02s differ from the WDC one only in
+  which of the extra instructions they have.
 * **RDY, SYNC and SO pins.** `Bus` has the IRQ and NMI lines only.
 
 ## Testing

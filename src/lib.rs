@@ -42,7 +42,7 @@ pub mod variant;
 pub use bus::{Bus, RamBus};
 pub use model::{AnyCpu, Model, NotImplemented};
 pub use registers::{Registers, flags};
-pub use variant::{Mos6510, Nmos, Ricoh2A03, Variant};
+pub use variant::{Mos6510, Nmos, Ricoh2A03, Variant, Wdc65C02};
 
 use opcodes::{Mnemonic, Mode};
 
@@ -68,6 +68,9 @@ pub struct Cpu<V: Variant = Nmos> {
     jammed: bool,
     /// Was the last [`Cpu::step`] an interrupt being taken, rather than an
     /// instruction? (For the debugger; not part of the machine's state.)
+    /// Set by `WAI` (65C02): the chip is waiting for an interrupt.
+    #[cfg_attr(feature = "serde", serde(default))]
+    waiting: bool,
     #[cfg_attr(feature = "serde", serde(skip))]
     interrupt_taken: bool,
     #[cfg_attr(feature = "serde", serde(skip))]
@@ -98,6 +101,7 @@ impl<V: Variant> Cpu<V> {
             cycles: 0,
             irq_disable_at_poll: true,
             jammed: false,
+            waiting: false,
             interrupt_taken: false,
             variant: PhantomData,
         }
@@ -107,6 +111,7 @@ impl<V: Variant> Cpu<V> {
     /// (the stack pointer drops by 3 and the pushes are done as reads).
     pub fn reset(&mut self, bus: &mut impl Bus) {
         self.jammed = false;
+        self.waiting = false;
         self.read(bus, self.regs.pc);
         self.read(bus, self.regs.pc);
         for _ in 0..3 {
@@ -114,6 +119,9 @@ impl<V: Variant> Cpu<V> {
             self.regs.sp = self.regs.sp.wrapping_sub(1);
         }
         self.regs.set_flag(flags::IRQ_DISABLE, true);
+        if V::CMOS {
+            self.regs.set_flag(flags::DECIMAL, false);
+        }
         self.irq_disable_at_poll = true;
         self.regs.pc = self.read_u16(bus, RESET_VECTOR);
     }
@@ -125,6 +133,8 @@ impl<V: Variant> Cpu<V> {
         self.interrupt_taken = false;
         if self.jammed {
             self.read(bus, 0xFFFF);
+        } else if self.waiting {
+            self.step_while_waiting(bus);
         } else if bus.take_nmi_edge() {
             self.interrupt_taken = true;
             self.enter_interrupt(bus, NMI_VECTOR);
@@ -137,6 +147,30 @@ impl<V: Variant> Cpu<V> {
             self.execute_next_instruction(bus);
         }
         self.cycles - start
+    }
+
+    /// One cycle after `WAI`. An NMI wakes the chip and is taken. An IRQ
+    /// wakes it too: it is taken if interrupts are enabled, and if they are
+    /// masked the chip just carries on with the next instruction. With
+    /// neither, the chip idles.
+    fn step_while_waiting(&mut self, bus: &mut impl Bus) {
+        if bus.take_nmi_edge() {
+            self.waiting = false;
+            self.interrupt_taken = true;
+            self.enter_interrupt(bus, NMI_VECTOR);
+            self.irq_disable_at_poll = true;
+        } else if bus.irq_asserted() {
+            self.waiting = false;
+            if self.regs.flag(flags::IRQ_DISABLE) {
+                self.execute_next_instruction(bus);
+            } else {
+                self.interrupt_taken = true;
+                self.enter_interrupt(bus, IRQ_VECTOR);
+                self.irq_disable_at_poll = true;
+            }
+        } else {
+            self.dummy_read(bus, self.regs.pc);
+        }
     }
 
     /// Was the last [`Cpu::step`] an interrupt being taken (so no instruction
@@ -164,12 +198,24 @@ impl<V: Variant> Cpu<V> {
         use Mnemonic::*;
         match mnemonic {
             BPL | BMI | BVC | BVS | BCC | BCS | BNE | BEQ => self.branch(bus, mnemonic),
+            BRA => self.branch(bus, mnemonic),
+            BBR(bit) => self.branch_on_bit(bus, bit, false),
+            BBS(bit) => self.branch_on_bit(bus, bit, true),
+            RMB(bit) => self.modify_bit(bus, bit, false),
+            SMB(bit) => self.modify_bit(bus, bit, true),
+            WAI => self.wait(bus),
+            STP => self.stop(bus),
+            NOP1 => {}
+            NOP3 => {
+                self.fetch_u16(bus);
+                self.dummy_read(bus, self.regs.pc.wrapping_sub(1));
+            }
             BRK => self.brk(bus),
             JSR => self.jsr(bus),
             RTS => self.rts(bus),
             RTI => self.rti(bus),
             JMP => self.jmp(bus, mode),
-            PHA | PHP | PLA | PLP => self.stack_op(bus, mnemonic),
+            PHA | PHP | PLA | PLP | PHX | PHY | PLX | PLY => self.stack_op(bus, mnemonic),
             JAM => self.jam(bus),
             _ => match mode {
                 Mode::Implied | Mode::Accumulator => self.register_op(bus, mnemonic),

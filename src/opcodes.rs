@@ -27,11 +27,18 @@ pub enum Mode {
     IndirectY,
     /// Branches: signed 8-bit offset from the next instruction.
     Relative,
+    /// 65C02 `LDA ($12)`: pointer in zero page, no index.
+    ZeroPageIndirect,
+    /// 65C02 `JMP ($1234,X)`.
+    AbsoluteIndirectX,
+    /// 65C02 `BBR`/`BBS`: a zero-page address, then a branch offset.
+    ZeroPageRelative,
 }
 
-/// Instruction names, including the undocumented NMOS ones (the last group).
+/// Instruction names, including the undocumented NMOS ones and the 65C02's.
 #[allow(clippy::upper_case_acronyms)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Mnemonic {
     // Loads, stores and register transfers
     LDA,
@@ -117,6 +124,45 @@ pub enum Mnemonic {
     SHY,
     LAS,
     JAM,
+    // 65C02
+    BRA,
+    PHX,
+    PHY,
+    PLX,
+    PLY,
+    STZ,
+    TRB,
+    TSB,
+    /// Wait for an interrupt (WDC only).
+    WAI,
+    /// Stop until reset (WDC only).
+    STP,
+    /// Reset memory bit `n` (Rockwell and WDC).
+    RMB(u8),
+    /// Set memory bit `n` (Rockwell and WDC).
+    SMB(u8),
+    /// Branch if bit `n` is reset (Rockwell and WDC).
+    BBR(u8),
+    /// Branch if bit `n` is set (Rockwell and WDC).
+    BBS(u8),
+    /// A NOP that is one byte long and takes one cycle.
+    NOP1,
+    /// A NOP that is three bytes long and takes four cycles.
+    NOP3,
+}
+
+impl core::fmt::Display for Mnemonic {
+    /// The assembler name: `LDA`, `RMB3`, and `NOP` for all the NOPs.
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            RMB(n) => write!(f, "RMB{n}"),
+            SMB(n) => write!(f, "SMB{n}"),
+            BBR(n) => write!(f, "BBR{n}"),
+            BBS(n) => write!(f, "BBS{n}"),
+            NOP1 | NOP3 => f.write_str("NOP"),
+            other => write!(f, "{other:?}"),
+        }
+    }
 }
 
 use Mnemonic::*;
@@ -212,6 +258,94 @@ pub const OPCODES: [(Mnemonic, Mode); 256] = [
     op(NOP, AbsoluteX), op(SBC, AbsoluteX), op(INC, AbsoluteX), op(ISC, AbsoluteX),
 ];
 
+/// The opcode table of the CMOS 65C02 (WDC version, which has every
+/// instruction the Rockwell and Synertek parts have, and more). Every opcode
+/// does something defined: there are no `JAM`s. The unused ones are NOPs of
+/// various lengths.
+#[rustfmt::skip]
+pub const CMOS_OPCODES: [(Mnemonic, Mode); 256] = [
+    // 0x00
+    op(BRK, Implied), op(ORA, IndirectX), op(NOP, Immediate), op(NOP1, Implied),
+    op(TSB, ZeroPage), op(ORA, ZeroPage), op(ASL, ZeroPage), op(RMB(0), ZeroPage),
+    op(PHP, Implied), op(ORA, Immediate), op(ASL, Accumulator), op(NOP1, Implied),
+    op(TSB, Absolute), op(ORA, Absolute), op(ASL, Absolute), op(BBR(0), ZeroPageRelative),
+    // 0x10
+    op(BPL, Relative), op(ORA, IndirectY), op(ORA, ZeroPageIndirect), op(NOP1, Implied),
+    op(TRB, ZeroPage), op(ORA, ZeroPageX), op(ASL, ZeroPageX), op(RMB(1), ZeroPage),
+    op(CLC, Implied), op(ORA, AbsoluteY), op(INC, Accumulator), op(NOP1, Implied),
+    op(TRB, Absolute), op(ORA, AbsoluteX), op(ASL, AbsoluteX), op(BBR(1), ZeroPageRelative),
+    // 0x20
+    op(JSR, Absolute), op(AND, IndirectX), op(NOP, Immediate), op(NOP1, Implied),
+    op(BIT, ZeroPage), op(AND, ZeroPage), op(ROL, ZeroPage), op(RMB(2), ZeroPage),
+    op(PLP, Implied), op(AND, Immediate), op(ROL, Accumulator), op(NOP1, Implied),
+    op(BIT, Absolute), op(AND, Absolute), op(ROL, Absolute), op(BBR(2), ZeroPageRelative),
+    // 0x30
+    op(BMI, Relative), op(AND, IndirectY), op(AND, ZeroPageIndirect), op(NOP1, Implied),
+    op(BIT, ZeroPageX), op(AND, ZeroPageX), op(ROL, ZeroPageX), op(RMB(3), ZeroPage),
+    op(SEC, Implied), op(AND, AbsoluteY), op(DEC, Accumulator), op(NOP1, Implied),
+    op(BIT, AbsoluteX), op(AND, AbsoluteX), op(ROL, AbsoluteX), op(BBR(3), ZeroPageRelative),
+    // 0x40
+    op(RTI, Implied), op(EOR, IndirectX), op(NOP, Immediate), op(NOP1, Implied),
+    op(NOP, ZeroPage), op(EOR, ZeroPage), op(LSR, ZeroPage), op(RMB(4), ZeroPage),
+    op(PHA, Implied), op(EOR, Immediate), op(LSR, Accumulator), op(NOP1, Implied),
+    op(JMP, Absolute), op(EOR, Absolute), op(LSR, Absolute), op(BBR(4), ZeroPageRelative),
+    // 0x50
+    op(BVC, Relative), op(EOR, IndirectY), op(EOR, ZeroPageIndirect), op(NOP1, Implied),
+    op(NOP, ZeroPageX), op(EOR, ZeroPageX), op(LSR, ZeroPageX), op(RMB(5), ZeroPage),
+    op(CLI, Implied), op(EOR, AbsoluteY), op(PHY, Implied), op(NOP1, Implied),
+    op(NOP3, Absolute), op(EOR, AbsoluteX), op(LSR, AbsoluteX), op(BBR(5), ZeroPageRelative),
+    // 0x60
+    op(RTS, Implied), op(ADC, IndirectX), op(NOP, Immediate), op(NOP1, Implied),
+    op(STZ, ZeroPage), op(ADC, ZeroPage), op(ROR, ZeroPage), op(RMB(6), ZeroPage),
+    op(PLA, Implied), op(ADC, Immediate), op(ROR, Accumulator), op(NOP1, Implied),
+    op(JMP, Indirect), op(ADC, Absolute), op(ROR, Absolute), op(BBR(6), ZeroPageRelative),
+    // 0x70
+    op(BVS, Relative), op(ADC, IndirectY), op(ADC, ZeroPageIndirect), op(NOP1, Implied),
+    op(STZ, ZeroPageX), op(ADC, ZeroPageX), op(ROR, ZeroPageX), op(RMB(7), ZeroPage),
+    op(SEI, Implied), op(ADC, AbsoluteY), op(PLY, Implied), op(NOP1, Implied),
+    op(JMP, AbsoluteIndirectX), op(ADC, AbsoluteX), op(ROR, AbsoluteX), op(BBR(7), ZeroPageRelative),
+    // 0x80
+    op(BRA, Relative), op(STA, IndirectX), op(NOP, Immediate), op(NOP1, Implied),
+    op(STY, ZeroPage), op(STA, ZeroPage), op(STX, ZeroPage), op(SMB(0), ZeroPage),
+    op(DEY, Implied), op(BIT, Immediate), op(TXA, Implied), op(NOP1, Implied),
+    op(STY, Absolute), op(STA, Absolute), op(STX, Absolute), op(BBS(0), ZeroPageRelative),
+    // 0x90
+    op(BCC, Relative), op(STA, IndirectY), op(STA, ZeroPageIndirect), op(NOP1, Implied),
+    op(STY, ZeroPageX), op(STA, ZeroPageX), op(STX, ZeroPageY), op(SMB(1), ZeroPage),
+    op(TYA, Implied), op(STA, AbsoluteY), op(TXS, Implied), op(NOP1, Implied),
+    op(STZ, Absolute), op(STA, AbsoluteX), op(STZ, AbsoluteX), op(BBS(1), ZeroPageRelative),
+    // 0xA0
+    op(LDY, Immediate), op(LDA, IndirectX), op(LDX, Immediate), op(NOP1, Implied),
+    op(LDY, ZeroPage), op(LDA, ZeroPage), op(LDX, ZeroPage), op(SMB(2), ZeroPage),
+    op(TAY, Implied), op(LDA, Immediate), op(TAX, Implied), op(NOP1, Implied),
+    op(LDY, Absolute), op(LDA, Absolute), op(LDX, Absolute), op(BBS(2), ZeroPageRelative),
+    // 0xB0
+    op(BCS, Relative), op(LDA, IndirectY), op(LDA, ZeroPageIndirect), op(NOP1, Implied),
+    op(LDY, ZeroPageX), op(LDA, ZeroPageX), op(LDX, ZeroPageY), op(SMB(3), ZeroPage),
+    op(CLV, Implied), op(LDA, AbsoluteY), op(TSX, Implied), op(NOP1, Implied),
+    op(LDY, AbsoluteX), op(LDA, AbsoluteX), op(LDX, AbsoluteY), op(BBS(3), ZeroPageRelative),
+    // 0xC0
+    op(CPY, Immediate), op(CMP, IndirectX), op(NOP, Immediate), op(NOP1, Implied),
+    op(CPY, ZeroPage), op(CMP, ZeroPage), op(DEC, ZeroPage), op(SMB(4), ZeroPage),
+    op(INY, Implied), op(CMP, Immediate), op(DEX, Implied), op(WAI, Implied),
+    op(CPY, Absolute), op(CMP, Absolute), op(DEC, Absolute), op(BBS(4), ZeroPageRelative),
+    // 0xD0
+    op(BNE, Relative), op(CMP, IndirectY), op(CMP, ZeroPageIndirect), op(NOP1, Implied),
+    op(NOP, ZeroPageX), op(CMP, ZeroPageX), op(DEC, ZeroPageX), op(SMB(5), ZeroPage),
+    op(CLD, Implied), op(CMP, AbsoluteY), op(PHX, Implied), op(STP, Implied),
+    op(NOP3, Absolute), op(CMP, AbsoluteX), op(DEC, AbsoluteX), op(BBS(5), ZeroPageRelative),
+    // 0xE0
+    op(CPX, Immediate), op(SBC, IndirectX), op(NOP, Immediate), op(NOP1, Implied),
+    op(CPX, ZeroPage), op(SBC, ZeroPage), op(INC, ZeroPage), op(SMB(6), ZeroPage),
+    op(INX, Implied), op(SBC, Immediate), op(NOP, Implied), op(NOP1, Implied),
+    op(CPX, Absolute), op(SBC, Absolute), op(INC, Absolute), op(BBS(6), ZeroPageRelative),
+    // 0xF0
+    op(BEQ, Relative), op(SBC, IndirectY), op(SBC, ZeroPageIndirect), op(NOP1, Implied),
+    op(NOP, ZeroPageX), op(SBC, ZeroPageX), op(INC, ZeroPageX), op(SMB(7), ZeroPage),
+    op(SED, Implied), op(SBC, AbsoluteY), op(PLX, Implied), op(NOP1, Implied),
+    op(NOP3, Absolute), op(SBC, AbsoluteX), op(INC, AbsoluteX), op(BBS(7), ZeroPageRelative),
+];
+
 /// What an instruction does with the memory location it addresses. This
 /// decides the exact sequence of bus cycles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -228,10 +362,9 @@ impl Mnemonic {
     /// Only meaningful for instructions that use a memory operand.
     pub fn access(self) -> Access {
         match self {
-            STA | STX | STY | SAX | AHX | TAS | SHX | SHY => Access::Write,
-            INC | DEC | ASL | LSR | ROL | ROR | SLO | RLA | SRE | RRA | DCP | ISC => {
-                Access::ReadModifyWrite
-            }
+            STA | STX | STY | SAX | AHX | TAS | SHX | SHY | STZ => Access::Write,
+            INC | DEC | ASL | LSR | ROL | ROR | SLO | RLA | SRE | RRA | DCP | ISC | TRB | TSB
+            | RMB(_) | SMB(_) => Access::ReadModifyWrite,
             _ => Access::Read,
         }
     }

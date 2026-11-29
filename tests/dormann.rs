@@ -13,7 +13,7 @@ mod common;
 
 use std::path::Path;
 
-use m6502::{Bus, Cpu, RamBus};
+use m6502::{Bus, Cpu, Nmos, RamBus, Variant, Wdc65C02};
 
 const TEST_DIR: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -30,9 +30,9 @@ fn load_image(memory: &mut [u8], image: &Path) {
 
 /// Start at `start`, and run until the CPU
 /// traps. Returns the trap address and the number of cycles executed.
-fn run_until_trap(bus: &mut impl Bus, cpu_start: u16) -> (u16, u64) {
+fn run_until_trap<V: Variant>(bus: &mut impl Bus, cpu_start: u16) -> (u16, u64) {
     let start = cpu_start;
-    let mut cpu = Cpu::new();
+    let mut cpu = Cpu::<V>::default();
     cpu.regs.pc = start;
     for _ in 0..MAX_INSTRUCTIONS {
         let pc_before = cpu.regs.pc;
@@ -63,7 +63,7 @@ fn functional_test() {
 
     let mut bus = RamBus::new();
     load_image(&mut bus.memory[..], &image);
-    let (trap, cycles) = run_until_trap(&mut bus, START);
+    let (trap, cycles) = run_until_trap::<Nmos>(&mut bus, START);
     assert_eq!(
         trap, SUCCESS,
         "stuck at {trap:#06x}; look this address up in the .lst file to see which check failed"
@@ -94,7 +94,7 @@ fn decimal_test() {
 
     let mut bus = RamBus::new();
     load_image(&mut bus.memory[..], image);
-    let (trap, cycles) = run_until_trap(&mut bus, START);
+    let (trap, cycles) = run_until_trap::<Nmos>(&mut bus, START);
     assert_eq!(trap, DONE, "unexpected trap at {trap:#06x}");
     assert_eq!(
         bus.memory[ERROR_FLAG], 0,
@@ -179,7 +179,36 @@ fn interrupt_test() {
     bus.memory[0x0A..=0x0F].fill(0);
     bus.memory[0x0200..=0x0203].fill(0);
 
-    let (trap, cycles) = run_until_trap(&mut bus, START);
+    let (trap, cycles) = run_until_trap::<Nmos>(&mut bus, START);
     assert_eq!(trap, SUCCESS, "stuck at {trap:#06x}");
     eprintln!("interrupt test passed after {cycles} cycles");
+}
+
+/// Klaus Dormann's 65C02 extended opcodes test: every instruction the 65C02
+/// adds (including the Rockwell/WDC `RMB`, `SMB`, `BBR` and `BBS`), the new
+/// addressing modes, `JMP` with the page-boundary fix, and the changed
+/// decimal-mode flags. It is built without `WAI` and `STP`, which cannot be
+/// tested by a program that has to keep running: see `wai_stp.rs` for those.
+#[test]
+fn extended_opcodes_test_65c02() {
+    let image = Path::new(TEST_DIR).join("65C02_extended_opcodes_test.bin");
+    if !image.exists() {
+        common::skipped(format!(
+            "{image:?} not found. Run scripts/fetch_tests.sh first."
+        ));
+        return;
+    }
+    // Entry point and success address come from the assembler listing
+    // (65C02_extended_opcodes_test.lst).
+    const START: u16 = 0x0400;
+    const SUCCESS: u16 = 0x24F1;
+
+    let mut bus = RamBus::new();
+    load_image(&mut bus.memory[..], &image);
+    let (trap, cycles) = run_until_trap::<Wdc65C02>(&mut bus, START);
+    assert_eq!(
+        trap, SUCCESS,
+        "stuck at {trap:#06x}; look this address up in the .lst file to see which check failed"
+    );
+    eprintln!("65C02 extended opcodes test passed after {cycles} cycles");
 }

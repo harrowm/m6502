@@ -13,7 +13,7 @@
 use core::fmt::Debug;
 
 use crate::model::Model;
-use crate::opcodes::{Mnemonic, Mode, OPCODES};
+use crate::opcodes::{CMOS_OPCODES, Mnemonic, Mode, OPCODES};
 
 mod sealed {
     pub trait Sealed {}
@@ -27,6 +27,13 @@ pub trait Variant: sealed::Sealed + Copy + Debug + Default + 'static {
     /// Does the `D` flag really switch `ADC` and `SBC` to decimal (BCD)
     /// arithmetic? The NES's Ricoh chip has the flag but no decimal circuit.
     const DECIMAL_MODE: bool = true;
+
+    /// Does the chip behave like a CMOS 65C02 rather than an NMOS 6502? That
+    /// covers many small changes: read-modify-write reads twice instead of
+    /// writing twice, decimal arithmetic takes an extra cycle and sets all its
+    /// flags, `JMP (a)` no longer wraps in a page, and interrupts clear the D
+    /// flag.
+    const CMOS: bool = false;
 
     /// The instruction and addressing mode for an opcode byte.
     #[doc(hidden)]
@@ -55,9 +62,16 @@ pub struct Mos6510;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Ricoh2A03;
 
+/// The WDC 65C02 (W65C02S): the CMOS 6502 with every extra instruction the
+/// Rockwell and Synertek parts have (`RMB`, `SMB`, `BBR`, `BBS`) and `WAI` and
+/// `STP`. The chip in the BBC Master and many later machines.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Wdc65C02;
+
 impl sealed::Sealed for Nmos {}
 impl sealed::Sealed for Mos6510 {}
 impl sealed::Sealed for Ricoh2A03 {}
+impl sealed::Sealed for Wdc65C02 {}
 
 impl Variant for Nmos {
     const MODEL: Model = Model::Nmos6502;
@@ -70,4 +84,13 @@ impl Variant for Mos6510 {
 impl Variant for Ricoh2A03 {
     const MODEL: Model = Model::Ricoh2A03;
     const DECIMAL_MODE: bool = false;
+}
+
+impl Variant for Wdc65C02 {
+    const MODEL: Model = Model::Wdc65C02;
+    const CMOS: bool = true;
+
+    fn decode(opcode: u8) -> (Mnemonic, Mode) {
+        CMOS_OPCODES[opcode as usize]
+    }
 }

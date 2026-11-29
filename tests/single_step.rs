@@ -17,10 +17,14 @@ use std::path::Path;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use m6502::{Bus, Cpu, Mos6510, Nmos, Ricoh2A03, Variant};
+use m6502::{Bus, Cpu, Mos6510, Nmos, Ricoh2A03, Variant, Wdc65C02};
 use serde::Deserialize;
 
 const NMOS_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/65x02/6502/v1");
+const WDC_DIR: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/../../testdata/65x02/wdc65c02/v1"
+);
 const NES_DIR: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/../../testdata/65x02/nes6502/v1"
@@ -132,6 +136,10 @@ fn compare<V: Variant>(cpu: &Cpu<V>, bus: &RecordingBus, case: &TestCase) -> Res
 fn run_opcode<V: Variant>(dir: &str, opcode: u8) -> (usize, Option<String>) {
     let path = Path::new(dir).join(format!("{opcode:02x}.json"));
     let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path:?}: {e}"));
+    if text.trim().is_empty() {
+        // WAI and STP have no tests: they cannot be tested one instruction at a time.
+        return (0, None);
+    }
     let cases: Vec<TestCase> = serde_json::from_str(&text).expect("valid JSON");
 
     let mut bus = RecordingBus {
@@ -212,4 +220,10 @@ fn single_step_tests_6510() {
 #[test]
 fn single_step_tests_ricoh_2a03() {
     run_suite::<Ricoh2A03>(NES_DIR);
+}
+
+/// The WDC 65C02, the CMOS 6502 with every extra instruction.
+#[test]
+fn single_step_tests_wdc_65c02() {
+    run_suite::<Wdc65C02>(WDC_DIR);
 }

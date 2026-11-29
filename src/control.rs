@@ -20,6 +20,7 @@ impl<V: Variant> Cpu<V> {
             BCS => regs.flag(flags::CARRY),
             BNE => !regs.flag(flags::ZERO),
             BEQ => regs.flag(flags::ZERO),
+            BRA => true,
             _ => unreachable!("{mnemonic:?} is not a branch"),
         };
         let offset = self.fetch(bus) as i8;
@@ -38,7 +39,20 @@ impl<V: Variant> Cpu<V> {
 
     pub(super) fn jmp(&mut self, bus: &mut impl Bus, mode: Mode) {
         let target = self.fetch_u16(bus);
-        self.regs.pc = if mode == Mode::Indirect {
+        self.regs.pc = if mode == Mode::AbsoluteIndirectX {
+            // 65C02 `JMP (a,X)`: the pointer is at the operand plus X.
+            self.dummy_read(bus, self.regs.pc.wrapping_sub(2));
+            let pointer = target.wrapping_add(self.regs.x as u16);
+            self.read_u16(bus, pointer)
+        } else if mode == Mode::Indirect && V::CMOS {
+            // The 65C02 fixes the page-wrap bug, at the cost of a cycle.
+            let low = self.read(bus, target);
+            // It still reads the address the NMOS chip would have used (the
+            // one that wraps within the page), then the right one.
+            self.dummy_read(bus, (target & 0xFF00) | (target.wrapping_add(1) & 0x00FF));
+            let high = self.read(bus, target.wrapping_add(1));
+            u16::from_le_bytes([low, high])
+        } else if mode == Mode::Indirect {
             // Hardware bug: the pointer's high byte is read without carrying
             // into the next page, so `JMP ($12FF)` reads $12FF and $1200.
             let low = self.read(bus, target);
@@ -84,16 +98,21 @@ impl<V: Variant> Cpu<V> {
         self.dummy_read(bus, self.regs.pc);
         match mnemonic {
             Mnemonic::PHA => self.push(bus, self.regs.a),
+            Mnemonic::PHX => self.push(bus, self.regs.x),
+            Mnemonic::PHY => self.push(bus, self.regs.y),
             Mnemonic::PHP => self.push(bus, self.regs.p | flags::BREAK | flags::UNUSED),
-            Mnemonic::PLA | Mnemonic::PLP => {
+            Mnemonic::PLA | Mnemonic::PLP | Mnemonic::PLX | Mnemonic::PLY => {
                 // Pulling costs an extra cycle while SP is incremented.
                 self.dummy_read(bus, STACK_PAGE | self.regs.sp as u16);
                 let value = self.pull(bus);
-                if mnemonic == Mnemonic::PLA {
-                    self.regs.a = value;
+                match mnemonic {
+                    Mnemonic::PLP => self.regs.p = Self::status_from_stack(value),
+                    Mnemonic::PLX => self.regs.x = value,
+                    Mnemonic::PLY => self.regs.y = value,
+                    _ => self.regs.a = value,
+                }
+                if mnemonic != Mnemonic::PLP {
                     self.regs.set_zero_negative(value);
-                } else {
-                    self.regs.p = Self::status_from_stack(value);
                 }
             }
             _ => unreachable!("{mnemonic:?} is not a stack instruction"),
@@ -108,7 +127,9 @@ impl<V: Variant> Cpu<V> {
         self.fetch(bus);
         self.push_pc(bus);
         self.push(bus, self.regs.p | flags::BREAK | flags::UNUSED);
-        self.jump_through_vector(bus, IRQ_VECTOR);
+        // On the 65C02 an NMI that arrives now does not hijack the BRK: the
+        // BRK is carried out, then the NMI is taken.
+        self.jump_through_vector(bus, IRQ_VECTOR, !V::CMOS);
     }
 
     /// Hardware interrupt entry (IRQ or NMI): 7 cycles, like `BRK` but with
@@ -118,7 +139,7 @@ impl<V: Variant> Cpu<V> {
         self.dummy_read(bus, self.regs.pc);
         self.push_pc(bus);
         self.push(bus, (self.regs.p | flags::UNUSED) & !flags::BREAK);
-        self.jump_through_vector(bus, vector);
+        self.jump_through_vector(bus, vector, true);
     }
 
     /// B and the unused bit are not real flags, so pulling P ignores B and
@@ -136,13 +157,17 @@ impl<V: Variant> Cpu<V> {
     /// Load PC from `vector` and mask IRQs. An NMI arriving while a `BRK` or
     /// IRQ is being entered "hijacks" it: the pushes are already done, but the
     /// NMI vector is used instead.
-    fn jump_through_vector(&mut self, bus: &mut impl Bus, vector: u16) {
-        let vector = if vector != NMI_VECTOR && bus.take_nmi_edge() {
+    fn jump_through_vector(&mut self, bus: &mut impl Bus, vector: u16, can_be_hijacked: bool) {
+        let vector = if can_be_hijacked && vector != NMI_VECTOR && bus.take_nmi_edge() {
             NMI_VECTOR
         } else {
             vector
         };
         self.regs.set_flag(flags::IRQ_DISABLE, true);
+        if V::CMOS {
+            // The CMOS chip also clears D when it takes an interrupt.
+            self.regs.set_flag(flags::DECIMAL, false);
+        }
         self.regs.pc = self.read_u16(bus, vector);
     }
 
@@ -157,5 +182,50 @@ impl<V: Variant> Cpu<V> {
             self.dummy_read(bus, addr);
         }
         self.jammed = true;
+    }
+
+    // ---- 65C02 additions --------------------------------------------------
+
+    /// `BBR n` / `BBS n`: branch if bit `n` of a zero-page byte is clear / set.
+    pub(super) fn branch_on_bit(&mut self, bus: &mut impl Bus, bit: u8, branch_if_set: bool) {
+        let addr = self.fetch(bus) as u16;
+        let value = self.read(bus, addr);
+        self.dummy_read(bus, addr);
+        let offset = self.fetch(bus) as i8;
+        if ((value >> bit) & 1 != 0) == branch_if_set {
+            self.dummy_read(bus, self.regs.pc);
+            let target = self.regs.pc.wrapping_add(offset as u16);
+            if (target ^ self.regs.pc) & 0xFF00 != 0 {
+                self.dummy_read(bus, self.regs.pc);
+            }
+            self.regs.pc = target;
+        }
+    }
+
+    /// `RMB n` / `SMB n`: clear / set bit `n` of a zero-page byte.
+    pub(super) fn modify_bit(&mut self, bus: &mut impl Bus, bit: u8, set: bool) {
+        let addr = self.fetch(bus) as u16;
+        let value = self.read(bus, addr);
+        self.dummy_read(bus, addr);
+        let new = if set {
+            value | (1 << bit)
+        } else {
+            value & !(1 << bit)
+        };
+        self.write(bus, addr, new);
+    }
+
+    /// `STP`: stop until the next reset.
+    pub(super) fn stop(&mut self, bus: &mut impl Bus) {
+        self.dummy_read(bus, self.regs.pc);
+        self.dummy_read(bus, self.regs.pc);
+        self.jammed = true;
+    }
+
+    /// `WAI`: wait for an interrupt.
+    pub(super) fn wait(&mut self, bus: &mut impl Bus) {
+        self.dummy_read(bus, self.regs.pc);
+        self.dummy_read(bus, self.regs.pc);
+        self.waiting = true;
     }
 }

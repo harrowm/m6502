@@ -63,6 +63,15 @@ impl<V: Variant> Cpu<V> {
             CLD => r.set_flag(flags::DECIMAL, false),
             SED => r.set_flag(flags::DECIMAL, true),
             CLV => r.set_flag(flags::OVERFLOW, false),
+            // 65C02: INC A and DEC A.
+            INC => {
+                r.a = r.a.wrapping_add(1);
+                r.set_zero_negative(r.a);
+            }
+            DEC => {
+                r.a = r.a.wrapping_sub(1);
+                r.set_zero_negative(r.a);
+            }
             ASL | LSR | ROL | ROR => {
                 let a = self.regs.a;
                 self.regs.a = self.shift(mnemonic, a);
@@ -76,18 +85,52 @@ impl<V: Variant> Cpu<V> {
 
     pub(super) fn memory_op(&mut self, bus: &mut impl Bus, mnemonic: Mnemonic, mode: Mode) {
         let access = mnemonic.access();
-        let operand = self.operand(bus, mode, access);
+        // On the 65C02 `INC abs,X` and `DEC abs,X` always spend the extra
+        // cycle, where the shifts only do when the index crosses a page.
+        let operand_access = if V::CMOS
+            && mode == Mode::AbsoluteX
+            && matches!(mnemonic, Mnemonic::INC | Mnemonic::DEC)
+        {
+            Access::Write
+        } else {
+            access
+        };
+        let operand = self.operand(bus, mode, operand_access);
         match access {
             Access::Read => {
                 let value = self.read(bus, operand.addr);
-                self.apply_read(mnemonic, value);
+                if V::CMOS
+                    && matches!(mnemonic, Mnemonic::ADC | Mnemonic::SBC)
+                    && self.regs.flag(flags::DECIMAL)
+                {
+                    // Decimal arithmetic takes an extra cycle. With a memory
+                    // operand it reads that operand again; with an immediate
+                    // one the chip reads a fixed address.
+                    let again = match (mode, mnemonic) {
+                        (Mode::Immediate, Mnemonic::ADC) => 0x007F,
+                        (Mode::Immediate, _) => 0x0000,
+                        _ => operand.addr,
+                    };
+                    self.dummy_read(bus, again);
+                }
+                if V::CMOS && mnemonic == Mnemonic::BIT && mode == Mode::Immediate {
+                    // BIT # changes only Z.
+                    self.regs.set_flag(flags::ZERO, self.regs.a & value == 0);
+                } else {
+                    self.apply_read(mnemonic, value);
+                }
             }
             Access::Write => self.store(bus, mnemonic, operand),
             Access::ReadModifyWrite => {
                 let old = self.read(bus, operand.addr);
-                // The 6502 writes the unmodified value back first, then the
-                // result. Hardware registers can see both writes.
-                self.write(bus, operand.addr, old);
+                if V::CMOS {
+                    // The CMOS chip reads the operand a second time...
+                    self.dummy_read(bus, operand.addr);
+                } else {
+                    // ...where the NMOS one writes the unmodified value back
+                    // first. Hardware registers can see both writes.
+                    self.write(bus, operand.addr, old);
+                }
                 let new = self.modify(mnemonic, old);
                 self.write(bus, operand.addr, new);
             }
@@ -168,6 +211,7 @@ impl<V: Variant> Cpu<V> {
             STA => r.a,
             STX => r.x,
             STY => r.y,
+            STZ => 0,
             SAX => r.a & r.x,
             AHX => r.a & r.x & high_plus_one,
             SHX => r.x & high_plus_one,
@@ -195,6 +239,14 @@ impl<V: Variant> Cpu<V> {
             ASL | LSR | ROL | ROR => self.shift(mnemonic, value),
             INC => self.increment(value),
             DEC => self.decrement(value),
+            TSB => {
+                self.regs.set_flag(flags::ZERO, self.regs.a & value == 0);
+                value | self.regs.a
+            }
+            TRB => {
+                self.regs.set_flag(flags::ZERO, self.regs.a & value == 0);
+                value & !self.regs.a
+            }
             SLO => {
                 let r = self.shift(ASL, value);
                 self.load_a(self.regs.a | r);
@@ -323,6 +375,10 @@ impl<V: Variant> Cpu<V> {
         }
         self.regs.set_flag(flags::CARRY, sum >= 0x100);
         self.regs.a = sum as u8;
+        if V::CMOS {
+            // The CMOS chip sets N and Z from the corrected result.
+            self.regs.set_zero_negative(self.regs.a);
+        }
     }
 
     /// SBC. Flags always come from the binary subtraction (A + !value + C);
@@ -331,7 +387,19 @@ impl<V: Variant> Cpu<V> {
         let a = self.regs.a;
         let borrow_in = !self.regs.flag(flags::CARRY) as i16;
         let binary_result = self.add_binary(!value);
-        if self.decimal_arithmetic() {
+        if self.decimal_arithmetic() && V::CMOS {
+            // Subtract as binary, then correct each digit that borrowed.
+            let low = (a & 0x0F) as i16 - (value & 0x0F) as i16 - borrow_in;
+            let mut diff = a as i16 - value as i16 - borrow_in;
+            if diff < 0 {
+                diff -= 0x60;
+            }
+            if low < 0 {
+                diff -= 0x06;
+            }
+            self.regs.a = diff as u8;
+            self.regs.set_zero_negative(self.regs.a);
+        } else if self.decimal_arithmetic() {
             let mut low = (a & 0x0F) as i16 - (value & 0x0F) as i16 - borrow_in;
             if low < 0 {
                 low = ((low - 6) & 0x0F) - 0x10;

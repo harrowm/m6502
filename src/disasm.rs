@@ -26,8 +26,14 @@ pub fn instruction_length(mode: Mode) -> u16 {
         | Mode::ZeroPageY
         | Mode::IndirectX
         | Mode::IndirectY
+        | Mode::ZeroPageIndirect
         | Mode::Relative => 2,
-        Mode::Absolute | Mode::AbsoluteX | Mode::AbsoluteY | Mode::Indirect => 3,
+        Mode::Absolute
+        | Mode::AbsoluteX
+        | Mode::AbsoluteY
+        | Mode::Indirect
+        | Mode::AbsoluteIndirectX
+        | Mode::ZeroPageRelative => 3,
     }
 }
 
@@ -56,6 +62,14 @@ pub fn disassemble_for<V: Variant>(addr: u16, read: impl Fn(u16) -> u8) -> Instr
         Mode::Indirect => format!(" (${word:04X})"),
         Mode::IndirectX => format!(" (${byte:02X},X)"),
         Mode::IndirectY => format!(" (${byte:02X}),Y"),
+        Mode::ZeroPageIndirect => format!(" (${byte:02X})"),
+        Mode::AbsoluteIndirectX => format!(" (${word:04X},X)"),
+        Mode::ZeroPageRelative => {
+            let target = addr
+                .wrapping_add(3)
+                .wrapping_add((word >> 8) as u8 as i8 as u16);
+            format!(" ${byte:02X},${target:04X}")
+        }
         Mode::Relative => {
             // Show the destination rather than the raw offset.
             let target = addr.wrapping_add(2).wrapping_add(byte as i8 as u16);
@@ -63,7 +77,7 @@ pub fn disassemble_for<V: Variant>(addr: u16, read: impl Fn(u16) -> u8) -> Instr
         }
     };
     Instruction {
-        text: format!("{mnemonic:?}{operand}"),
+        text: format!("{mnemonic}{operand}"),
         length: instruction_length(mode),
     }
 }
@@ -116,5 +130,37 @@ mod tests {
         // LDX $10,Y and STX $20,Y are the 6502's only zero-page,Y forms.
         assert_eq!(disassemble_bytes(0x2900, &[0xB6, 0x10]).text, "LDX $10,Y");
         assert_eq!(disassemble_bytes(0x2900, &[0x96, 0x20]).text, "STX $20,Y");
+    }
+
+    #[test]
+    fn formats_the_65c02_instructions_and_modes() {
+        use crate::variant::Wdc65C02;
+        let cases: [(&[u8], &str, u16); 12] = [
+            (&[0xB2, 0x20], "LDA ($20)", 2),
+            (&[0x7C, 0x34, 0x12], "JMP ($1234,X)", 3),
+            (&[0x0F, 0x10, 0x05], "BBR0 $10,$1008", 3),
+            (&[0xFF, 0x10, 0xFB], "BBS7 $10,$0FFE", 3),
+            (&[0x87, 0x10], "SMB0 $10", 2),
+            (&[0x37, 0x10], "RMB3 $10", 2),
+            (&[0x1A], "INC A", 1),
+            (&[0x80, 0x02], "BRA $1004", 2),
+            (&[0xCB], "WAI", 1),
+            (&[0xDB], "STP", 1),
+            (&[0x03], "NOP", 1),
+            (&[0xDC, 0x34, 0x12], "NOP $1234", 3),
+        ];
+        for (bytes, text, length) in cases {
+            let instruction = disassemble_for::<Wdc65C02>(0x1000, |a| {
+                bytes
+                    .get(a.wrapping_sub(0x1000) as usize)
+                    .copied()
+                    .unwrap_or(0)
+            });
+            assert_eq!(
+                (instruction.text.as_str(), instruction.length),
+                (text, length),
+                "{bytes:02X?}"
+            );
+        }
     }
 }
