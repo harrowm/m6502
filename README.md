@@ -1,5 +1,11 @@
 # m6502
 
+[![CI](https://github.com/harrowm/m6502/actions/workflows/ci.yml/badge.svg)](https://github.com/harrowm/m6502/actions/workflows/ci.yml)
+![tests](https://raw.githubusercontent.com/harrowm/m6502/main/badges/tests.svg)
+![coverage](https://raw.githubusercontent.com/harrowm/m6502/main/badges/coverage.svg)
+[![crates.io](https://img.shields.io/crates/v/m6502.svg)](https://crates.io/crates/m6502)
+[![docs.rs](https://docs.rs/m6502/badge.svg)](https://docs.rs/m6502)
+
 A cycle-accurate 6502 core for emulators, in Rust.
 
 * **Every bus access, in order.** The core makes the same reads and writes, in
@@ -299,7 +305,7 @@ assert_eq!(second.text, "JMP $0300");
 ## Speed
 
 ```sh
-cargo run --release -p m6502 --example bench
+cargo run --release --example bench
 ```
 
 runs 200 million emulated cycles of a mixed program (most addressing modes, a
@@ -360,29 +366,28 @@ within a page where the datasheet's notes imply 6.
 ### Running them
 
 The suites' data is not in this repository (about 1 GB); `scripts/fetch_tests.sh`
-in the [atom-rs repository](https://github.com/harrowm/atom-rs) downloads it into
-`testdata/`. Tests that cannot find their data print `SKIPPED` and pass, so a
+downloads it into `testdata/`. Tests that cannot find their data print `SKIPPED` and pass, so a
 plain `cargo test` always works; set `REQUIRE_TEST_DATA=1` to make a missing file
 a failure instead (continuous integration does).
 
 ```sh
-cargo test -p m6502                       # everything
-cargo test -p m6502 --test single_step    # the SingleStepTests, every chip
-OPCODE=a9 cargo test -p m6502 --test single_step -- --nocapture   # one opcode
-cargo test -p m6502 --test dormann -- --nocapture                 # Dormann and Clark
+cargo test                       # everything
+cargo test --test single_step    # the SingleStepTests, every chip
+OPCODE=a9 cargo test --test single_step -- --nocapture   # one opcode
+cargo test --test dormann -- --nocapture                 # Dormann and Clark
 ```
 
 ### Coverage
 
 ```sh
 cargo install cargo-llvm-cov
-cargo llvm-cov --workspace
+cargo llvm-cov
 ```
 
 Line coverage of this crate is about 95% as `cargo-llvm-cov` reports it, and 99%
 when the copies of the generic code for each chip are merged. Every line the
 tests do not reach is an `unreachable!()` arm that guards against an impossible
-combination of opcode and addressing mode. The atom-rs continuous-integration job
+combination of opcode and addressing mode. The continuous-integration job
 fails if the crate drops below its floor (currently 95%), and the floor only goes
 up. Coverage shows which code ran, not that it is right: that is what the suites
 above are for.

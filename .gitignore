@@ -1,0 +1,4 @@
+/target
+/Cargo.lock
+# External test data (see scripts/fetch_tests.sh)
+/testdata

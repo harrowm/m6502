@@ -22,23 +22,17 @@ use m6502::{
 };
 use serde::Deserialize;
 
-const NMOS_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata/65x02/6502/v1");
-const WDC_DIR: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../testdata/65x02/wdc65c02/v1"
-);
+const NMOS_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/65x02/6502/v1");
+const WDC_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/65x02/wdc65c02/v1");
 const ROCKWELL_DIR: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../testdata/65x02/rockwell65c02/v1"
+    "/testdata/65x02/rockwell65c02/v1"
 );
 const SYNERTEK_DIR: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../testdata/65x02/synertek65c02/v1"
+    "/testdata/65x02/synertek65c02/v1"
 );
-const NES_DIR: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../testdata/65x02/nes6502/v1"
-);
+const NES_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/65x02/nes6502/v1");
 
 /// The processor/memory state as stored in the JSON files.
 #[derive(Deserialize)]

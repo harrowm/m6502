@@ -2,7 +2,7 @@
 #![allow(dead_code)] // each test file uses a different subset
 
 /// The downloaded test data lives in `testdata/` at the workspace root.
-pub const TEST_DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../testdata");
+pub const TEST_DATA: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata");
 
 /// Say a test could not run because some data it needs is missing, and let it
 /// pass, so the suite works on a machine without the (large, downloaded) test

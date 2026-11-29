@@ -3,7 +3,7 @@
 //! each chip, and says how many times faster than the real chip that is.
 //!
 //! ```text
-//! cargo run --release -p m6502 --example bench
+//! cargo run --release --example bench
 //! ```
 //!
 //! Each chip is run three times and the fastest run is reported, to leave out
