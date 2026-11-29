@@ -179,6 +179,7 @@ fn run_suite<V: Variant>(dir: &str) {
 
     // One thread per CPU core, each taking the next unclaimed opcode.
     let next = AtomicUsize::new(0);
+    let cases_run = AtomicUsize::new(0);
     let failures = Mutex::new(Vec::new());
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get());
     std::thread::scope(|scope| {
@@ -186,6 +187,7 @@ fn run_suite<V: Variant>(dir: &str) {
             scope.spawn(|| {
                 while let Some(&opcode) = opcodes.get(next.fetch_add(1, Ordering::SeqCst)) {
                     let (passed, first_failure) = run_opcode::<V>(dir, opcode);
+                    cases_run.fetch_add(passed, Ordering::SeqCst);
                     if let Some(message) = first_failure {
                         let summary = format!("opcode {opcode:02x}: {passed} passed\n{message}");
                         failures.lock().unwrap().push((opcode, summary));
@@ -206,6 +208,18 @@ fn run_suite<V: Variant>(dir: &str) {
         failures.len(),
         opcodes.len()
     );
+
+    // CI shows the number of cases on its badge (one test here is millions of
+    // cases): when CASE_COUNT_FILE is set, add this suite's count to the file.
+    if let Ok(path) = std::env::var("CASE_COUNT_FILE") {
+        use std::io::Write;
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(path)
+            .unwrap();
+        writeln!(file, "{}", cases_run.load(Ordering::SeqCst)).unwrap();
+    }
 }
 
 /// The NMOS 6502.

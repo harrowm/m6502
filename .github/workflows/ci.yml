@@ -60,8 +60,14 @@ jobs:
 
       - name: Get the CPU test suites
         run: ./scripts/fetch_tests.sh
+      # CASE_COUNT_FILE: the SingleStepTests add the number of cases they ran,
+      # for the badge (89 tests are over 17 million checks).
       - name: Run the tests
-        run: cargo test --all-features --no-fail-fast 2>&1 | tee test.log
+        env:
+          CASE_COUNT_FILE: ${{ github.workspace }}/cases.txt
+        run: |
+          rm -f cases.txt
+          cargo test --all-features --no-fail-fast 2>&1 | tee test.log
 
       - name: Summarise
         if: always()
@@ -76,7 +82,10 @@ jobs:
         continue-on-error: true
         run: |
           passed=$(awk '/^test result/ { p += $4 } END { print p }' test.log)
-          ./scripts/make_badge.sh "$passed" > badges/tests.svg
+          cases=$(awk '{ n += $1 } END { if (n >= 1000000) printf "%.1fM", n / 1000000; else if (n > 0) printf "%d", n }' cases.txt 2>/dev/null || true)
+          value="$passed passed"
+          [ -n "$cases" ] && value="$passed tests, $cases cases"
+          ./scripts/make_badge.sh "$value" tests > badges/tests.svg
           if git diff --quiet badges/tests.svg; then exit 0; fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

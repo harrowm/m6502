@@ -11,6 +11,10 @@ keywords = ["6502", "emulator", "cpu", "retro", "no_std"]
 categories = ["emulators", "no-std"]
 exclude = [".github", "badges", "scripts", "coverage-floors.txt", "rustfmt.toml"]
 
+[package.metadata.docs.rs]
+# Show the optional `serde` items on docs.rs.
+all-features = true
+
 [features]
 default = ["std"]
 # Without `std` the crate is `no_std` (it still needs `alloc`).
