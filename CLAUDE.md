@@ -1,0 +1,54 @@
+# m6502: notes for Claude
+
+Cycle-accurate 6502-family CPU core in Rust, `no_std` (+alloc), no `unsafe`, optional `serde`.
+Licence MIT OR Apache-2.0 (MIT is the one GPL-2.0-only users such as atom-rs rely on).
+GitHub: harrowm/m6502. crates.io: `m6502` (0.1.1 published). Used by `~/atom-rs`; intended for
+a future Acorn Electron emulator and a BBC emulator.
+
+## Design
+
+- `Cpu<V: Variant = Nmos>`; sealed `Variant` marker types: Nmos, Mos6510, Ricoh2A03,
+  Wdc65C02, Rockwell65C02, Synertek65C02, Mos65SC02. `Model` enum + `AnyCpu` for run-time
+  choice (`new` panics / `try_new` returns Err for unimplemented: Nmos6502RevA, Hudson6280,
+  Wdc65C816).
+- `Bus` trait: each `read`/`write` is exactly one clock cycle (so the machine ticks inside it).
+  Optional pins with do-nothing defaults: `read_opcode` (SYNC), `rdy`/`stalled` (RDY), `take_so_edge` (SO),
+  plus `irq_asserted`, `take_nmi_edge`.
+- Pin decisions: SYNC only on opcode fetches; NMOS waits on RDY only before reads, 65C02 also
+  before writes; reset ignores RDY; stalled cycles count as clock cycles and the default
+  `stalled` repeats the read (so time still advances).
+- Where the real chip and the WDC datasheet disagree, tests follow the chip (opcode 5C = 4
+  cycles, INC/DEC abs,X = 7 cycles within page). 65SC02 shares the Synertek table/data.
+
+## Commands
+
+cargo is not on PATH in the Bash tool:
+`export PATH="$HOME/.rustup/toolchains/stable-aarch64-apple-darwin/bin:$PATH"`.
+
+```sh
+./scripts/fetch_tests.sh                       # ~5.7 GB into ./testdata (git-ignored; already present on the owner's Mac)
+REQUIRE_TEST_DATA=1 cargo test --all-features  # 89 tests = ~17.9M SingleStep cases + Dormann programs
+cargo clippy --all-targets --all-features -- -D warnings
+cargo build --no-default-features --target thumbv7em-none-eabi   # no_std check
+cargo run --release --example bench            # ~1,200 M cycles/s on an Apple M4
+cargo llvm-cov --all-features --no-report && ./scripts/check_coverage.sh   # floor 95 (measures ~95.6)
+```
+
+The decimal test needs `ca65` (`brew install cc65`). `CASE_COUNT_FILE=path` makes the
+SingleStep suites append their case count (CI uses it for the badge).
+
+## Releasing
+
+Bump `version`, commit, push (CI must be green; CI commits badges to `main`, so
+`git pull --rebase` first), `cargo publish`, then `git tag vX.Y.Z && git push origin vX.Y.Z`.
+**Publishing cannot be undone: only publish when the owner asks.** The crates.io token is
+saved in `~/.cargo/credentials.toml` (the owner should rotate it: it was pasted into a chat).
+Log in with `echo TOKEN | cargo login` (cargo ignores a token given as an argument).
+`gh` needs the `workflow` scope to push `.github/workflows` changes (already granted).
+
+## Working agreements with the owner
+
+- Commit/push/publish only when asked. Never send the owner's email to external services.
+- End commits with `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`; use
+  `git commit -F file` (backticks in `-m` are executed by the shell). They/them for people
+  whose pronouns are unstated. Document decisions made while the owner is away.
