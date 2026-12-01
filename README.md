@@ -6,7 +6,7 @@
 [![crates.io](https://img.shields.io/crates/v/m6502.svg)](https://crates.io/crates/m6502)
 [![docs.rs](https://docs.rs/m6502/badge.svg)](https://docs.rs/m6502)
 
-A cycle-accurate 6502 core for emulators, in Rust.
+A cycle-accurate 6502 core for emulators, in Rust.  Very extensive automated testing.
 
 * **Every bus access, in order.** The core makes the same reads and writes, in
   the same order, as the real chip, including the "dummy" cycles (the extra read
@@ -311,18 +311,10 @@ cargo run --release --example bench
 runs 200 million emulated cycles of a mixed program (most addressing modes, a
 taken branch, a call and return, a read-modify-write) on each chip and reports
 the best of three runs. On an Apple M4 it manages about 1,140 to 1,390 million
-cycles a second, which is 1,100 to 1,400 times the speed of a 1 MHz 6502:
+cycles a second depending on model.  Note however, this is on a plain RAM model.  
+Implementing a real bus for a memory mapped computer will reduce this figure.  The Acorn 
+Atom emulator [atom-rs](https://github.com/harrowm/atom-rs) that uses this repo runs at about 200MHz.
 
-| Chip | Million cycles a second | Times a 1 MHz 6502 |
-|---|---|---|
-| NMOS 6502 | 1,190 | 1,190 |
-| 6510 | 1,140 | 1,140 |
-| Ricoh 2A03 | 1,380 | 1,380 |
-| WDC 65C02 | 1,250 | 1,250 |
-
-The bus in the benchmark is plain RAM, so this is the core alone. A machine that
-runs its video, sound and timers on every cycle will be slower, and usually
-that is where the time goes.
 
 ## Testing
 
