@@ -69,17 +69,14 @@ pub struct Cpu<V: Variant = Nmos> {
     /// An NMI edge has been seen and not yet serviced.
     #[cfg_attr(feature = "serde", serde(default))]
     nmi_latch: bool,
-    /// What the NMI latch held after the second-to-last cycle. The chip decides
-    /// whether to take an interrupt from the lines as they were before the last
-    /// cycle of an instruction, so an interrupt raised during that last cycle
-    /// waits for the next instruction.
+    /// What the last interrupt poll found: bit 0 an NMI, bit 1 an IRQ. The chip
+    /// polls the interrupt lines before the last cycle of an instruction, so an
+    /// interrupt raised during that last cycle waits for the next instruction.
+    /// `step` acts on this, from the poll in the instruction before. (One byte
+    /// rather than two flags: it is read and cleared on every step, and the
+    /// core runs measurably faster that way.)
     #[cfg_attr(feature = "serde", serde(default))]
-    nmi_prev: bool,
-    /// The IRQ line after the last and second-to-last cycles.
-    #[cfg_attr(feature = "serde", serde(default))]
-    irq_now: bool,
-    #[cfg_attr(feature = "serde", serde(default))]
-    irq_prev: bool,
+    pending: u8,
     /// Set by the `JAM` opcodes, which lock up the processor until reset.
     jammed: bool,
     /// Was the last [`Cpu::step`] an interrupt being taken, rather than an
@@ -134,9 +131,7 @@ impl<V: Variant> Cpu<V> {
             cycles: 0,
             irq_disable_at_poll: true,
             nmi_latch: false,
-            nmi_prev: false,
-            irq_now: false,
-            irq_prev: false,
+            pending: 0,
             jammed: false,
             waiting: false,
             magic: instructions::DEFAULT_MAGIC,
@@ -164,8 +159,7 @@ impl<V: Variant> Cpu<V> {
         }
         self.irq_disable_at_poll = true;
         self.clear_nmi();
-        self.irq_now = false;
-        self.irq_prev = false;
+        self.pending = 0;
         let low = self.read_ignoring_rdy(bus, RESET_VECTOR);
         let high = self.read_ignoring_rdy(bus, RESET_VECTOR + 1);
         self.regs.pc = u16::from_le_bytes([low, high]);
@@ -180,17 +174,23 @@ impl<V: Variant> Cpu<V> {
             self.read(bus, 0xFFFF);
         } else if self.waiting {
             self.step_while_waiting(bus);
-        } else if self.nmi_prev {
-            self.clear_nmi();
-            self.interrupt_taken = true;
-            self.enter_interrupt(bus, NMI_VECTOR);
-            self.irq_disable_at_poll = true;
-        } else if self.irq_prev && !self.irq_disable_at_poll {
-            self.interrupt_taken = true;
-            self.enter_interrupt(bus, IRQ_VECTOR);
-            self.irq_disable_at_poll = true; // entering an interrupt sets the I flag
         } else {
-            self.execute_next_instruction(bus);
+            // What the poll in the previous instruction found; the next one
+            // makes a new decision.
+            let pending = std::mem::take(&mut self.pending);
+            let (nmi, irq) = (pending & 1 != 0, pending & 2 != 0);
+            if nmi {
+                self.clear_nmi();
+                self.interrupt_taken = true;
+                self.enter_interrupt(bus, NMI_VECTOR);
+                self.irq_disable_at_poll = true;
+            } else if irq && !self.irq_disable_at_poll {
+                self.interrupt_taken = true;
+                self.enter_interrupt(bus, IRQ_VECTOR);
+                self.irq_disable_at_poll = true; // entering an interrupt sets the I flag
+            } else {
+                self.execute_next_instruction(bus);
+            }
         }
         self.cycles - start
     }
@@ -205,14 +205,14 @@ impl<V: Variant> Cpu<V> {
         if bus.take_nmi_edge() {
             self.nmi_latch = true;
         }
-        self.irq_now = bus.irq_asserted();
+        let irq = bus.irq_asserted();
         if self.nmi_latch {
             self.clear_nmi();
             self.waiting = false;
             self.interrupt_taken = true;
             self.enter_interrupt(bus, NMI_VECTOR);
             self.irq_disable_at_poll = true;
-        } else if self.irq_now {
+        } else if irq {
             self.waiting = false;
             if self.regs.flag(flags::IRQ_DISABLE) {
                 self.execute_next_instruction(bus);
@@ -258,13 +258,15 @@ impl<V: Variant> Cpu<V> {
             SMB(bit) => self.modify_bit(bus, bit, true),
             WAI => self.wait(bus),
             STP => self.stop(bus),
-            NOP1 => {}
+            // The 65C02's one-cycle NOPs have no cycle to poll before.
+            NOP1 => self.poll(bus),
             NOP3 => {
                 self.fetch_u16(bus);
-                self.dummy_read(bus, self.regs.pc.wrapping_sub(1));
+                self.dummy_read_last(bus, self.regs.pc.wrapping_sub(1));
             }
             NOP3Short => {
-                self.fetch_u16(bus);
+                self.fetch(bus);
+                self.fetch_last(bus);
             }
             BRK => self.brk(bus),
             JSR => self.jsr(bus),
@@ -291,7 +293,7 @@ impl<V: Variant> Cpu<V> {
     fn read_ignoring_rdy(&mut self, bus: &mut impl Bus, addr: u16) -> u8 {
         self.cycles += 1;
         let value = bus.read(addr);
-        self.end_cycle(bus);
+        self.sample_so(bus);
         value
     }
 
@@ -299,7 +301,7 @@ impl<V: Variant> Cpu<V> {
         self.wait_while_not_ready(bus, addr, true);
         self.cycles += 1;
         bus.write(addr, value);
-        self.end_cycle(bus);
+        self.sample_so(bus);
     }
 
     /// The read cycle that fetches an opcode: SYNC is high.
@@ -307,7 +309,7 @@ impl<V: Variant> Cpu<V> {
         self.wait_while_not_ready(bus, self.regs.pc, false);
         self.cycles += 1;
         let value = bus.read_opcode(self.regs.pc);
-        self.end_cycle(bus);
+        self.sample_so(bus);
         self.regs.pc = self.regs.pc.wrapping_add(1);
         value
     }
@@ -321,35 +323,83 @@ impl<V: Variant> Cpu<V> {
         while !bus.rdy() {
             self.cycles += 1;
             bus.stalled(addr, write);
-            self.end_cycle(bus);
         }
     }
 
-    /// The end of a clock cycle: a falling edge on SO sets the V flag, and the
-    /// interrupt lines are sampled.
-    fn end_cycle(&mut self, bus: &mut impl Bus) {
+    /// A falling edge on SO sets the V flag.
+    fn sample_so(&mut self, bus: &mut impl Bus) {
         if bus.take_so_edge() {
             self.regs.set_flag(flags::OVERFLOW, true);
         }
-        self.nmi_prev = self.nmi_latch;
+    }
+
+    /// Poll the interrupt lines, as the chip does before the last cycle of
+    /// every instruction (so the decision is made from the lines as they were
+    /// before that cycle, and a line raised during it waits for the next
+    /// instruction). An NMI edge is remembered until it is serviced; the IRQ
+    /// line is a level.
+    fn poll(&mut self, bus: &mut impl Bus) {
+        self.poll_nmi(bus);
+        self.pending = u8::from(self.nmi_latch) | u8::from(bus.irq_asserted()) << 1;
+    }
+
+    /// A second poll in the same instruction: either one finding an interrupt
+    /// is enough.
+    fn poll_again(&mut self, bus: &mut impl Bus) {
+        let irq = self.pending & 2;
+        self.poll(bus);
+        self.pending |= irq;
+    }
+
+    /// Look for an NMI edge since the last poll.
+    fn poll_nmi(&mut self, bus: &mut impl Bus) {
         if bus.take_nmi_edge() {
             self.nmi_latch = true;
         }
-        self.irq_prev = self.irq_now;
-        self.irq_now = bus.irq_asserted();
     }
 
     /// An NMI is being serviced (or has hijacked a `BRK`): forget the edge.
     fn clear_nmi(&mut self) {
         self.nmi_latch = false;
-        self.nmi_prev = false;
+        self.pending &= !1;
     }
 
     /// An interrupt or `BRK` entry has finished. The first instruction of the
     /// handler always runs before another interrupt is taken.
     fn interrupt_entered(&mut self) {
-        self.nmi_prev = false;
-        self.irq_prev = false;
+        self.pending = 0;
+    }
+
+    // The bus cycles that end an instruction poll for interrupts first.
+
+    fn read_last(&mut self, bus: &mut impl Bus, addr: u16) -> u8 {
+        self.poll(bus);
+        self.read(bus, addr)
+    }
+
+    fn dummy_read_last(&mut self, bus: &mut impl Bus, addr: u16) {
+        self.poll(bus);
+        self.read(bus, addr);
+    }
+
+    fn write_last(&mut self, bus: &mut impl Bus, addr: u16, value: u8) {
+        self.poll(bus);
+        self.write(bus, addr, value);
+    }
+
+    fn fetch_last(&mut self, bus: &mut impl Bus) -> u8 {
+        self.poll(bus);
+        self.fetch(bus)
+    }
+
+    fn push_last(&mut self, bus: &mut impl Bus, value: u8) {
+        self.poll(bus);
+        self.push(bus, value);
+    }
+
+    fn pull_last(&mut self, bus: &mut impl Bus) -> u8 {
+        self.poll(bus);
+        self.pull(bus)
     }
 
     /// Read the byte at PC and advance PC (opcodes and operand bytes).
@@ -363,12 +413,6 @@ impl<V: Variant> Cpu<V> {
     fn fetch_u16(&mut self, bus: &mut impl Bus) -> u16 {
         let low = self.fetch(bus);
         let high = self.fetch(bus);
-        u16::from_le_bytes([low, high])
-    }
-
-    fn read_u16(&mut self, bus: &mut impl Bus, addr: u16) -> u16 {
-        let low = self.read(bus, addr);
-        let high = self.read(bus, addr.wrapping_add(1));
         u16::from_le_bytes([low, high])
     }
 

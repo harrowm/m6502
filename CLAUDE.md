@@ -2,7 +2,7 @@
 
 Cycle-accurate 6502-family CPU core in Rust, `no_std` (+alloc), no `unsafe`, optional `serde`.
 Licence MIT OR Apache-2.0 (MIT is the one GPL-2.0-only users such as atom-rs rely on).
-GitHub: harrowm/m6502. crates.io: `m6502` (0.1.1 published). Used by `~/atom-rs`; intended for
+GitHub: harrowm/m6502. crates.io: `m6502` (0.2.0 published). Used by `~/atom-rs`; intended for
 a future Acorn Electron emulator and a BBC emulator.
 
 ## Design
@@ -17,12 +17,15 @@ a future Acorn Electron emulator and a BBC emulator.
 - Pin decisions: SYNC only on opcode fetches; NMOS waits on RDY only before reads, 65C02 also
   before writes; reset ignores RDY; stalled cycles count as clock cycles and the default
   `stalled` repeats the read (so time still advances).
-- Interrupts: the CPU samples IRQ/NMI after every cycle and decides from the state before the
-  instruction's last cycle (one handler instruction always runs after an entry; taken same-page
-  branches poll a cycle earlier; NMI hijacks BRK/IRQ if seen by the cycle-4 sample). Applied to
-  all chips (65C02 unverified). SingleStep does not test this; tests/interrupts.rs and the NES
-  blargg ROMs (tests/nes_roms.rs, tests/nes/) do. `Cpu::set_magic` sets the XAA/LXA constant
-  (default $EE for SingleStep; the blargg ROMs want $FF).
+- Interrupts: each instruction polls IRQ/NMI once, just before its last bus cycle (the `*_last`
+  helpers in lib.rs; branches poll before the operand fetch and again before the page-fix cycle),
+  and `step` acts on that poll when the instruction ends. One handler instruction always runs
+  after an entry; NMI hijacks BRK/IRQ if seen before the P push; an NMI edge during an NMI entry
+  (up to the vector low byte) is lost. Applied to all chips (65C02 unverified). SingleStep does
+  not test this; tests/interrupts.rs (incl. a "every opcode polls" sweep), the NES blargg ROMs
+  (tests/nes_roms.rs, tests/nes/) and perfect6502 do. `Cpu::set_magic` sets the XAA/LXA constant
+  (default $EE for SingleStep; the blargg ROMs want $FF). A new instruction path must end with a
+  `*_last` bus cycle or the sweep test fails.
 - tests/perfect6502.rs compares random programs + random IRQ/NMI with the visual6502 netlist
   simulation (needs `cc`; PERFECT_CASES/PERFECT_SEED/PERFECT_DEBUG/PERFECT_SWEEP env vars).
   NMI test pulses are >= 3 cycles: the chip loses 1-cycle pulses that arrive in cycles 5-6 of
@@ -40,7 +43,7 @@ cargo is not on PATH in the Bash tool:
 REQUIRE_TEST_DATA=1 cargo test --all-features  # ~110 tests = ~17.9M SingleStep cases + Dormann, NES ROMs (nestest, blargg), Tom Seddon, perfect6502
 cargo clippy --all-targets --all-features -- -D warnings
 cargo build --no-default-features --target thumbv7em-none-eabi   # no_std check
-cargo run --release --example bench            # ~1,200 M cycles/s on an Apple M4
+cargo run --release --example bench            # ~1,000-1,400 M cycles/s on a quiet Apple Silicon Mac (0.2.0 is ~1-8% slower than 0.1.2 on a bus with real IRQ lines)
 cargo llvm-cov --all-features --no-report && ./scripts/check_coverage.sh   # floor 95 (measures ~95.6)
 ```
 

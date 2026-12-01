@@ -111,13 +111,13 @@ assert_eq!(machine.cycles, cpu.cycles);
 
 Override `irq_asserted` (a level: true while the line is held low) and
 `take_nmi_edge` (true once per falling edge; clear your flag when it is read).
-The CPU samples both lines after every clock cycle and, as the chip does, decides
-whether to take an interrupt from the lines as they were before the last cycle of
-the instruction. So a line that goes active during an instruction's last cycle
-waits for the next instruction, the first instruction of an interrupt handler
-always runs before another interrupt is taken, an NMI that arrives early enough in
-a `BRK` or IRQ entry hijacks its vector, and a taken branch that stays on its page
-polls a cycle earlier than other instructions. This is documented for the NMOS
+The CPU polls both lines once per instruction, just before its last clock cycle,
+as the chip does, and takes an interrupt when the instruction ends. So a line that
+goes active during an instruction's last cycle waits for the next instruction, the
+first instruction of an interrupt handler always runs before another interrupt is
+taken, an NMI that arrives early enough in a `BRK` or IRQ entry hijacks its vector,
+and a taken branch that stays on its page polls a cycle earlier than other
+instructions. This is documented for the NMOS
 chips; the 65C02 is assumed to behave the same, apart from `BRK` not being hijacked.
 
 ```rust

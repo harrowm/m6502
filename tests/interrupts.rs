@@ -338,6 +338,60 @@ fn an_nmi_edge_in_the_last_cycle_of_an_nmi_entry_is_taken_after_the_handlers_fir
     assert_eq!(0xFF - cpu.regs.sp, 3);
 }
 
+// ---- Every instruction polls ---------------------------------------------------------
+
+/// Every opcode must poll for interrupts before its last cycle, so an IRQ held
+/// low from the start, or an NMI edge in the first cycle, is taken straight
+/// after the first instruction. (The instructions that cannot be interrupted
+/// this way are `BRK`, which starts a handler the interrupt then waits behind,
+/// and the ones that jam or stop the chip.)
+fn every_opcode_polls<V: m6502::Variant>(skip: &[u8]) {
+    for opcode in 0..=255u8 {
+        if skip.contains(&opcode) {
+            continue;
+        }
+        for nmi in [false, true] {
+            let mut bus = ScriptedBus::new(&[opcode, 0x00, 0x00]);
+            let mut cpu = Cpu::<V>::default();
+            cpu.regs.pc = START;
+            cpu.regs.sp = 0xFF;
+            cpu.regs.p = flags::UNUSED;
+            if nmi {
+                bus.nmi_edges.push_back(0);
+            } else {
+                bus.irq = true;
+            }
+            cpu.step(&mut bus);
+            cpu.step(&mut bus);
+            assert!(
+                cpu.took_interrupt(),
+                "opcode {opcode:#04x} on {:?} never polled for {}",
+                cpu.model(),
+                if nmi { "an NMI" } else { "an IRQ" }
+            );
+        }
+    }
+}
+
+#[test]
+fn every_nmos_opcode_polls_for_interrupts() {
+    // BRK, and the twelve that jam the chip.
+    let skip = [
+        0x00, 0x02, 0x12, 0x22, 0x32, 0x42, 0x52, 0x62, 0x72, 0x92, 0xB2, 0xD2, 0xF2,
+    ];
+    every_opcode_polls::<m6502::Nmos>(&skip);
+    every_opcode_polls::<m6502::Ricoh2A03>(&skip);
+}
+
+#[test]
+fn every_65c02_opcode_polls_for_interrupts() {
+    // BRK, STP and WAI.
+    let skip = [0x00, 0xCB, 0xDB];
+    every_opcode_polls::<m6502::Wdc65C02>(&skip);
+    every_opcode_polls::<m6502::Rockwell65C02>(&skip);
+    every_opcode_polls::<m6502::Synertek65C02>(&skip);
+}
+
 // ---- JAM and the defaults --------------------------------------------------------
 
 #[test]

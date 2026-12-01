@@ -16,7 +16,7 @@ impl<V: Variant> Cpu<V> {
     /// throwaway read of the byte after the opcode.
     pub(super) fn register_op(&mut self, bus: &mut impl Bus, mnemonic: Mnemonic) {
         use Mnemonic::*;
-        self.dummy_read(bus, self.regs.pc);
+        self.dummy_read_last(bus, self.regs.pc);
         let r = &mut self.regs;
         match mnemonic {
             TAX => {
@@ -98,11 +98,15 @@ impl<V: Variant> Cpu<V> {
         let operand = self.operand(bus, mode, operand_access);
         match access {
             Access::Read => {
-                let value = self.read(bus, operand.addr);
-                if V::CMOS
+                let extra_cycle = V::CMOS
                     && matches!(mnemonic, Mnemonic::ADC | Mnemonic::SBC)
-                    && self.regs.flag(flags::DECIMAL)
-                {
+                    && self.regs.flag(flags::DECIMAL);
+                let value = if extra_cycle {
+                    self.read(bus, operand.addr)
+                } else {
+                    self.read_last(bus, operand.addr)
+                };
+                if extra_cycle {
                     // Decimal arithmetic takes an extra cycle. With a memory
                     // operand it reads that operand again; with an immediate
                     // one the chip reads a fixed address.
@@ -111,7 +115,7 @@ impl<V: Variant> Cpu<V> {
                         (Mode::Immediate, _) => 0x0000,
                         _ => operand.addr,
                     };
-                    self.dummy_read(bus, again);
+                    self.dummy_read_last(bus, again);
                 }
                 if V::CMOS && mnemonic == Mnemonic::BIT && mode == Mode::Immediate {
                     // BIT # changes only Z.
@@ -132,7 +136,7 @@ impl<V: Variant> Cpu<V> {
                     self.write(bus, operand.addr, old);
                 }
                 let new = self.modify(mnemonic, old);
-                self.write(bus, operand.addr, new);
+                self.write_last(bus, operand.addr, new);
             }
         }
     }
@@ -228,7 +232,7 @@ impl<V: Variant> Cpu<V> {
             // The corrupted high byte of the address is the stored value.
             addr = ((value as u16) << 8) | (addr & 0x00FF);
         }
-        self.write(bus, addr, value);
+        self.write_last(bus, addr, value);
     }
 
     /// The "modify" step of read-modify-write instructions. The undocumented
