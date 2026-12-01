@@ -45,6 +45,40 @@ pub trait Bus {
         false
     }
 
+    /// The Hudson HuC6280's read: the address is the 21-bit *physical*
+    /// address, after the chip's own memory-mapping registers have turned the
+    /// 16-bit logical address into a bank number and an offset (see
+    /// [`Cpu::mpr`](crate::Cpu::mpr)). Only the HuC6280 calls this; it calls it
+    /// for every read, so a machine for that chip must override it. The
+    /// default ignores the mapping, which is wrong, and reads the low 16 bits.
+    fn read_physical(&mut self, addr: u32) -> u8 {
+        self.read(addr as u16)
+    }
+
+    /// The Hudson HuC6280's write, at a 21-bit physical address. See
+    /// [`read_physical`](Bus::read_physical).
+    fn write_physical(&mut self, addr: u32, value: u8) {
+        self.write(addr as u16, value);
+    }
+
+    /// A clock cycle in which the Hudson HuC6280 does not use the bus. It has
+    /// many (the 6502 fills them with dummy reads). A machine that ticks its
+    /// devices in `read` and `write` must tick here too. The default does a
+    /// read at the top of the physical address space, which is harmless on
+    /// most machines but is not free of side effects; override it.
+    fn internal_cycle(&mut self) {
+        self.read_physical(0x1F_FFFF);
+    }
+
+    /// Which vector does an IRQ use? The Hudson HuC6280 has three interrupt
+    /// request inputs with separate vectors (IRQ2 at `$FFF6`, IRQ1 at `$FFF8`,
+    /// the timer at `$FFFA`); the chip does not know which one is asserted,
+    /// the machine does. `default` is what the core would use (`$FFF8`, IRQ1,
+    /// for that chip; `$FFFE` for the others). Override to pick another.
+    fn irq_vector(&mut self, default: u16) -> u16 {
+        default
+    }
+
     /// One read cycle that fetches the first byte of an instruction: the cycle
     /// in which the chip's `SYNC` pin is high. The default is an ordinary
     /// [`read`](Bus::read); override it to trace or to hook instruction fetches

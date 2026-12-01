@@ -20,6 +20,10 @@ pub mod flags {
     pub const DECIMAL: u8 = 0x08;
     pub const BREAK: u8 = 0x10;
     pub const UNUSED: u8 = 0x20;
+    /// The same bit on the Hudson HuC6280, where it is a real flag, `T`
+    /// ("memory"): after `SET`, the next `ADC`, `AND`, `EOR` or `ORA` works on
+    /// the zero-page byte addressed by X instead of on A.
+    pub const MEMORY: u8 = 0x20;
     pub const OVERFLOW: u8 = 0x40;
     pub const NEGATIVE: u8 = 0x80;
 }

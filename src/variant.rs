@@ -6,8 +6,8 @@
 //! nothing when the program runs. To pick the chip at run time, use
 //! [`AnyCpu`](crate::AnyCpu).
 //!
-//! The variants here are marker types with no data: [`Nmos`], [`NmosRevA`], [`Mos6510`]
-//! and [`Ricoh2A03`]. The trait is sealed: it names the core's internal opcode
+//! The variants here are marker types with no data: [`Nmos`], [`NmosRevA`], [`Mos6510`],
+//! [`Ricoh2A03`] and [`Huc6280`]. The trait is sealed: it names the core's internal opcode
 //! types, so it can grow (for the 65C02 family) without breaking anyone.
 
 use core::fmt::Debug;
@@ -41,6 +41,28 @@ pub trait Variant: sealed::Sealed + Copy + Debug + Default + 'static {
     #[doc(hidden)]
     const ADC_IMMEDIATE_DECIMAL_READ: u16 = 0x007F;
 
+    /// Is this the Hudson HuC6280, whose instructions have their own timing
+    /// and are run by a separate module? It also has memory-mapping
+    /// registers, so every address goes through them before the bus.
+    #[doc(hidden)]
+    const HUC: bool = false;
+
+    /// Where the stack is: page one, except on the HuC6280, where the chip's
+    /// logical page `$21` is (usually) RAM.
+    #[doc(hidden)]
+    const STACK_PAGE: u16 = 0x0100;
+
+    /// The interrupt vectors: NMI, reset, and the one IRQ and `BRK` use. The
+    /// HuC6280 has its own set.
+    #[doc(hidden)]
+    const NMI_VECTOR: u16 = 0xFFFA;
+    #[doc(hidden)]
+    const RESET_VECTOR: u16 = 0xFFFC;
+    #[doc(hidden)]
+    const IRQ_VECTOR: u16 = 0xFFFE;
+    #[doc(hidden)]
+    const BRK_VECTOR: u16 = 0xFFFE;
+
     /// Is this the earliest 6502, whose `ROR` shifts left, shifts in a zero and
     /// leaves the carry alone?
     #[doc(hidden)]
@@ -69,6 +91,22 @@ pub struct Nmos;
 /// the undocumented `RRA`, are assumed to do the same.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct NmosRevA;
+
+/// The Hudson HuC6280 of the PC Engine / TurboGrafx-16 (and its HuC6280A
+/// revision, which differs only in its sound unit): a 65C02 with the Rockwell
+/// bit instructions and about twenty more (block transfers, swaps, `BSR`,
+/// `TST`...), its own timing (many cycles use no bus), a 21-bit address space
+/// reached through eight mapping registers (`TAM`, `TMA`), the zero page and
+/// stack in logical pages `$20` and `$21`, and its own interrupt vectors.
+/// Its timer, I/O port, interrupt controller and sound are the machine's
+/// [`Bus`](crate::Bus) to provide. It reads and writes through
+/// [`Bus::read_physical`](crate::Bus::read_physical) and
+/// [`Bus::write_physical`](crate::Bus::write_physical).
+///
+/// Tested against the Mesen-generated SingleStepTests data, so only as
+/// accurate as Mesen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Huc6280;
 
 /// The MOS 6510 of the Commodore 64 (and the 8500, 7501 and 8501 of its
 /// relatives). The CPU core is the NMOS 6502's. What the 6510 adds is a small
@@ -105,6 +143,7 @@ pub struct Mos65SC02;
 
 impl sealed::Sealed for Nmos {}
 impl sealed::Sealed for NmosRevA {}
+impl sealed::Sealed for Huc6280 {}
 impl sealed::Sealed for Mos6510 {}
 impl sealed::Sealed for Ricoh2A03 {}
 impl sealed::Sealed for Wdc65C02 {}
@@ -119,6 +158,21 @@ impl Variant for Nmos {
 impl Variant for NmosRevA {
     const MODEL: Model = Model::Nmos6502RevA;
     const ROR_BUG: bool = true;
+}
+
+impl Variant for Huc6280 {
+    const MODEL: Model = Model::Hudson6280;
+    const HUC: bool = true;
+    const CMOS: bool = true;
+    const STACK_PAGE: u16 = 0x2100;
+    const NMI_VECTOR: u16 = 0xFFFC;
+    const RESET_VECTOR: u16 = 0xFFFE;
+    const IRQ_VECTOR: u16 = 0xFFF8;
+    const BRK_VECTOR: u16 = 0xFFF6;
+
+    fn decode(opcode: u8) -> (Mnemonic, Mode) {
+        ROCKWELL_OPCODES[opcode as usize]
+    }
 }
 
 impl Variant for Mos6510 {

@@ -2,8 +2,7 @@
 //! branches, jumps, subroutines, `BRK`, `RTI`, interrupts and `JAM`.
 
 use super::opcodes::{Mnemonic, Mode};
-use super::registers::STACK_PAGE;
-use super::{Bus, Cpu, IRQ_VECTOR, NMI_VECTOR, Variant, flags};
+use super::{Bus, Cpu, Variant, flags};
 
 impl<V: Variant> Cpu<V> {
     /// Relative branches. 2 cycles if not taken, 3 if taken, 4 if taken and
@@ -77,7 +76,7 @@ impl<V: Variant> Cpu<V> {
 
     pub(super) fn jsr(&mut self, bus: &mut impl Bus) {
         let low = self.fetch(bus);
-        self.dummy_read(bus, STACK_PAGE | self.regs.sp as u16);
+        self.dummy_read(bus, V::STACK_PAGE | self.regs.sp as u16);
         // The pushed address is that of the *last byte* of the JSR instruction.
         self.push_pc(bus);
         let high = self.fetch_last(bus);
@@ -86,7 +85,7 @@ impl<V: Variant> Cpu<V> {
 
     pub(super) fn rts(&mut self, bus: &mut impl Bus) {
         self.dummy_read(bus, self.regs.pc);
-        self.dummy_read(bus, STACK_PAGE | self.regs.sp as u16);
+        self.dummy_read(bus, V::STACK_PAGE | self.regs.sp as u16);
         let low = self.pull(bus);
         let high = self.pull(bus);
         self.regs.pc = u16::from_le_bytes([low, high]);
@@ -97,7 +96,7 @@ impl<V: Variant> Cpu<V> {
 
     pub(super) fn rti(&mut self, bus: &mut impl Bus) {
         self.dummy_read(bus, self.regs.pc);
-        self.dummy_read(bus, STACK_PAGE | self.regs.sp as u16);
+        self.dummy_read(bus, V::STACK_PAGE | self.regs.sp as u16);
         let pulled = self.pull(bus);
         self.regs.p = Self::status_from_stack(pulled);
         let low = self.pull(bus);
@@ -114,7 +113,7 @@ impl<V: Variant> Cpu<V> {
             Mnemonic::PHP => self.push_last(bus, self.regs.p | flags::BREAK | flags::UNUSED),
             Mnemonic::PLA | Mnemonic::PLP | Mnemonic::PLX | Mnemonic::PLY => {
                 // Pulling costs an extra cycle while SP is incremented.
-                self.dummy_read(bus, STACK_PAGE | self.regs.sp as u16);
+                self.dummy_read(bus, V::STACK_PAGE | self.regs.sp as u16);
                 let value = self.pull_last(bus);
                 match mnemonic {
                     Mnemonic::PLP => self.regs.p = Self::status_from_stack(value),
@@ -142,7 +141,7 @@ impl<V: Variant> Cpu<V> {
         self.push(bus, self.regs.p | flags::BREAK | flags::UNUSED);
         // On the 65C02 an NMI that arrives now does not hijack the BRK: the
         // BRK is carried out, then the NMI is taken.
-        self.jump_through_vector(bus, IRQ_VECTOR, !V::CMOS);
+        self.jump_through_vector(bus, V::BRK_VECTOR, !V::CMOS);
     }
 
     /// Hardware interrupt entry (IRQ or NMI): 7 cycles, like `BRK` but with
@@ -152,7 +151,19 @@ impl<V: Variant> Cpu<V> {
         self.dummy_read(bus, self.regs.pc);
         self.push_pc(bus);
         self.poll_nmi(bus);
-        self.push(bus, (self.regs.p | flags::UNUSED) & !flags::BREAK);
+        // Bit 5 is always 1 in the status the other chips push. On the
+        // HuC6280 it is the T flag: the interrupt saves it as it is (set only
+        // if the interrupt follows a `SET`), so `RTI` can bring it back, and
+        // the handler starts with it clear (Charles MacDonald's notes).
+        let status = if V::HUC {
+            self.regs.p
+        } else {
+            self.regs.p | flags::UNUSED
+        };
+        self.push(bus, status & !flags::BREAK);
+        if V::HUC {
+            self.regs.set_flag(flags::MEMORY, false);
+        }
         self.jump_through_vector(bus, vector, true);
     }
 
@@ -162,7 +173,7 @@ impl<V: Variant> Cpu<V> {
         (value & !flags::BREAK) | flags::UNUSED
     }
 
-    fn push_pc(&mut self, bus: &mut impl Bus) {
+    pub(super) fn push_pc(&mut self, bus: &mut impl Bus) {
         let [low, high] = self.regs.pc.to_le_bytes();
         self.push(bus, high);
         self.push(bus, low);
@@ -171,10 +182,15 @@ impl<V: Variant> Cpu<V> {
     /// Load PC from `vector` and mask IRQs. An NMI arriving while a `BRK` or
     /// IRQ is being entered "hijacks" it: the pushes are already done, but the
     /// NMI vector is used instead.
-    fn jump_through_vector(&mut self, bus: &mut impl Bus, vector: u16, can_be_hijacked: bool) {
-        let vector = if can_be_hijacked && vector != NMI_VECTOR && self.nmi_latch {
+    pub(super) fn jump_through_vector(
+        &mut self,
+        bus: &mut impl Bus,
+        vector: u16,
+        can_be_hijacked: bool,
+    ) {
+        let vector = if can_be_hijacked && vector != V::NMI_VECTOR && self.nmi_latch {
             self.clear_nmi();
-            NMI_VECTOR
+            V::NMI_VECTOR
         } else {
             vector
         };
@@ -184,7 +200,7 @@ impl<V: Variant> Cpu<V> {
             self.regs.set_flag(flags::DECIMAL, false);
         }
         let low = self.read(bus, vector);
-        if vector == NMI_VECTOR {
+        if vector == V::NMI_VECTOR {
             // An NMI edge that arrives while an NMI is being entered, up to and
             // including the cycle that reads the low byte of the vector, is lost.
             self.poll_nmi(bus);

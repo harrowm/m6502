@@ -353,6 +353,8 @@ fn every_opcode_polls<V: m6502::Variant>(skip: &[u8]) {
         for nmi in [false, true] {
             let mut bus = ScriptedBus::new(&[opcode, 0x00, 0x00]);
             let mut cpu = Cpu::<V>::default();
+            // (The HuC6280 maps memory; make every page map to itself.)
+            cpu.set_mpr([0, 1, 2, 3, 4, 5, 6, 7]);
             cpu.regs.pc = START;
             cpu.regs.sp = 0xFF;
             cpu.regs.p = flags::UNUSED;
@@ -381,6 +383,12 @@ fn every_nmos_opcode_polls_for_interrupts() {
     ];
     every_opcode_polls::<m6502::Nmos>(&skip);
     every_opcode_polls::<m6502::Ricoh2A03>(&skip);
+}
+
+#[test]
+fn every_huc6280_opcode_polls_for_interrupts() {
+    // Only BRK: the HuC6280 has no STP or WAI.
+    every_opcode_polls::<m6502::Huc6280>(&[0x00]);
 }
 
 #[test]

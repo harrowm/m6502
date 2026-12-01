@@ -9,6 +9,7 @@
 #   testdata/nes/              NES CPU test ROMs (nestest and blargg's CPU tests) from
 #                              christopherpow/nes-test-roms, and nestest.log
 #   testdata/tom_seddon/       Tom Seddon's undocumented-opcode and BCD tests
+#   testdata/huc6280/          SingleStepTests for the Hudson HuC6280 (made with Mesen)
 #   testdata/perfect6502/      transistor-level 6502 simulation, and its `trace` driver
 #   testdata/mre_interrupt/    prebuilt interrupt test (from the mre/mos6502 repo)
 set -euo pipefail
@@ -60,6 +61,9 @@ fi
 # Tom Seddon's tests of undocumented opcodes and decimal mode (GPL-3.0: fetched,
 # never committed). The prebuilt "generic" image in releases/ is what we run.
 clone https://github.com/tom-seddon/6502-tests.git testdata/tom_seddon
+
+# The Hudson HuC6280 SingleStepTests (generated with Mesen; about 245 MB).
+clone https://github.com/SingleStepTests/huc6280.git testdata/huc6280
 
 # perfect6502: the visual6502 transistor-level simulation of the NMOS 6502 (MIT).
 # tests/perfect6502.rs runs random programs, with interrupts, on it and on us and

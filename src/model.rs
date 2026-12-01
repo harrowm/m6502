@@ -9,7 +9,8 @@ use core::fmt;
 
 use crate::registers::Registers;
 use crate::variant::{
-    Mos65SC02, Mos6510, Nmos, NmosRevA, Ricoh2A03, Rockwell65C02, Synertek65C02, Variant, Wdc65C02,
+    Huc6280, Mos65SC02, Mos6510, Nmos, NmosRevA, Ricoh2A03, Rockwell65C02, Synertek65C02, Variant,
+    Wdc65C02,
 };
 use crate::{Bus, Cpu};
 
@@ -36,10 +37,16 @@ pub enum Model {
     /// The 65SC02 family (GTE, CMD): CMOS without the bit instructions.
     /// Implemented (as the Synertek chip, whose data it is tested with).
     Mos65SC02,
-    /// The Hudson HuC6280 of the PC Engine: a 65C02 with a bank mapper.
+    /// The Hudson HuC6280 of the PC Engine / TurboGrafx-16, and its HuC6280A
+    /// revision (which differs only in its sound unit): a 65C02 with extra
+    /// instructions, its own timing and memory-mapping registers. Implemented.
     Hudson6280,
-    /// The WDC 65C816 (and 65C802): the 16-bit successor, a different core.
+    /// The WDC 65C816: the 16-bit successor, a different core with 24-bit
+    /// addresses. **Not in this crate**: use the `m65C816` crate.
     Wdc65C816,
+    /// The WDC 65C802: a 65C816 in a 65C02-compatible package (16-bit addresses).
+    /// **Not in this crate**: use the `m65C816` crate.
+    Wdc65C802,
 }
 
 impl Model {
@@ -55,6 +62,7 @@ impl Model {
         Model::Mos65SC02,
         Model::Hudson6280,
         Model::Wdc65C816,
+        Model::Wdc65C802,
     ];
 
     /// The chip's usual name.
@@ -70,12 +78,13 @@ impl Model {
             Model::Mos65SC02 => "65SC02",
             Model::Hudson6280 => "Hudson HuC6280",
             Model::Wdc65C816 => "WDC 65C816",
+            Model::Wdc65C802 => "WDC 65C802",
         }
     }
 
     /// Can [`AnyCpu::new`] make this chip?
     pub fn is_implemented(self) -> bool {
-        !matches!(self, Model::Hudson6280 | Model::Wdc65C816)
+        !matches!(self, Model::Wdc65C816 | Model::Wdc65C802)
     }
 }
 
@@ -85,13 +94,21 @@ impl fmt::Display for Model {
     }
 }
 
-/// The error from [`AnyCpu::try_new`]: this chip is not implemented (yet).
+/// The error from [`AnyCpu::try_new`]: this chip is not implemented here. The
+/// 65C816 and 65C802 are for the separate `m65C816` crate.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NotImplemented(pub Model);
 
 impl fmt::Display for NotImplemented {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "the {} is not implemented yet", self.0)
+        match self.0 {
+            Model::Wdc65C816 | Model::Wdc65C802 => write!(
+                f,
+                "the {} is not implemented in the m6502 crate: use the m65C816 crate instead",
+                self.0
+            ),
+            other => write!(f, "the {other} is not implemented yet"),
+        }
     }
 }
 
@@ -105,6 +122,7 @@ impl core::error::Error for NotImplemented {}
 pub enum AnyCpu {
     Nmos(Cpu<Nmos>),
     NmosRevA(Cpu<NmosRevA>),
+    Huc6280(Cpu<Huc6280>),
     Mos6510(Cpu<Mos6510>),
     Ricoh2A03(Cpu<Ricoh2A03>),
     Wdc65C02(Cpu<Wdc65C02>),
@@ -119,6 +137,7 @@ macro_rules! each {
         match $self {
             AnyCpu::Nmos($cpu) => $body,
             AnyCpu::NmosRevA($cpu) => $body,
+            AnyCpu::Huc6280($cpu) => $body,
             AnyCpu::Mos6510($cpu) => $body,
             AnyCpu::Ricoh2A03($cpu) => $body,
             AnyCpu::Wdc65C02($cpu) => $body,
@@ -148,6 +167,7 @@ impl AnyCpu {
         match model {
             Model::Nmos6502 => Ok(AnyCpu::Nmos(Cpu::default())),
             Model::Nmos6502RevA => Ok(AnyCpu::NmosRevA(Cpu::default())),
+            Model::Hudson6280 => Ok(AnyCpu::Huc6280(Cpu::default())),
             Model::Mos6510 => Ok(AnyCpu::Mos6510(Cpu::default())),
             Model::Ricoh2A03 => Ok(AnyCpu::Ricoh2A03(Cpu::default())),
             Model::Wdc65C02 => Ok(AnyCpu::Wdc65C02(Cpu::default())),
@@ -195,6 +215,7 @@ impl AnyCpu {
 // The catalogue and the constructors must agree.
 const _: () = {
     assert!(matches!(Nmos::MODEL, Model::Nmos6502));
+    assert!(matches!(Huc6280::MODEL, Model::Hudson6280));
     assert!(matches!(NmosRevA::MODEL, Model::Nmos6502RevA));
     assert!(matches!(Mos6510::MODEL, Model::Mos6510));
     assert!(matches!(Ricoh2A03::MODEL, Model::Ricoh2A03));
@@ -217,7 +238,7 @@ mod tests {
             }
             assert!(!a.name().is_empty());
         }
-        assert_eq!(Model::ALL.len(), 10);
+        assert_eq!(Model::ALL.len(), 11);
     }
 
     #[test]
@@ -237,15 +258,18 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "the Hudson HuC6280 is not implemented yet")]
+    #[should_panic(expected = "use the m65C816 crate instead")]
     fn asking_for_an_unimplemented_chip_panics() {
-        AnyCpu::new(Model::Hudson6280);
+        AnyCpu::new(Model::Wdc65C816);
     }
 
     #[test]
     fn the_error_says_which_chip() {
         let message = AnyCpu::try_new(Model::Wdc65C816).unwrap_err().to_string();
-        assert_eq!(message, "the WDC 65C816 is not implemented yet");
+        assert_eq!(
+            message,
+            "the WDC 65C816 is not implemented in the m6502 crate: use the m65C816 crate instead"
+        );
     }
 
     #[test]

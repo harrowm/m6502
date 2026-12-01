@@ -142,7 +142,7 @@ impl<V: Variant> Cpu<V> {
     }
 
     /// Instructions that consume a byte read from memory.
-    fn apply_read(&mut self, mnemonic: Mnemonic, value: u8) {
+    pub(super) fn apply_read(&mut self, mnemonic: Mnemonic, value: u8) {
         use Mnemonic::*;
         match mnemonic {
             LDA => self.load_a(value),
@@ -237,7 +237,7 @@ impl<V: Variant> Cpu<V> {
 
     /// The "modify" step of read-modify-write instructions. The undocumented
     /// ones are a shift/inc/dec followed by an ALU operation on A.
-    fn modify(&mut self, mnemonic: Mnemonic, value: u8) -> u8 {
+    pub(super) fn modify(&mut self, mnemonic: Mnemonic, value: u8) -> u8 {
         use Mnemonic::*;
         match mnemonic {
             ASL | LSR | ROL | ROR => self.shift(mnemonic, value),
@@ -287,7 +287,7 @@ impl<V: Variant> Cpu<V> {
 
     // ---- Building blocks ---------------------------------------------------
 
-    fn load_a(&mut self, value: u8) {
+    pub(super) fn load_a(&mut self, value: u8) {
         self.regs.a = value;
         self.regs.set_zero_negative(value);
     }

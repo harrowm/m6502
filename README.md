@@ -23,8 +23,9 @@ A cycle-accurate 6502 core for emulators, in Rust.  Very extensive automated tes
   random interrupts), and the WDC W65C02S datasheet. The undocumented NMOS opcodes
   are implemented.
 * **Several chips.** The NMOS 6502 (Acorn Atom, Electron, BBC Model B, Apple II,
-  PET, Atari...), the 6510 of the Commodore 64, the Ricoh 2A03 of the NES, and
-  the CMOS 65C02 from WDC, Rockwell and Synertek (and the 65SC02). Pick the chip
+  PET, Atari...), the 6510 of the Commodore 64, the Ricoh 2A03 of the NES,
+  the CMOS 65C02 from WDC, Rockwell and Synertek (and the 65SC02), and the
+  Hudson HuC6280 of the PC Engine / TurboGrafx-16 and SuperGrafx. Pick the chip
   at compile time (`Cpu<V>`) or at run time (`AnyCpu`).
 * **Fast.** Over a thousand times the speed of a 1 MHz 6502 on an Apple M4 (see
   [Speed](#speed)).
@@ -190,14 +191,95 @@ The chips so far:
 | `Wdc65C02` | WDC 65C02 (W65C02S) | the BBC Master family, Apple IIc and enhanced IIe, many later machines | the CMOS instruction set (`BRA`, `STZ`, `PHX`, `TSB`, `RMB`, `BBR`, `WAI`, `STP`...), valid decimal flags, fixed `JMP (a)`, `D` cleared by interrupts, no NMI hijack of `BRK` |
 | `Rockwell65C02` | Rockwell 65C02 | | the WDC chip without `WAI` and `STP` |
 | `Synertek65C02` | Synertek 65C02 | | also without the bit instructions (`RMB`, `SMB`, `BBR`, `BBS`); the opcodes become NOPs |
+| `Huc6280` | Hudson HuC6280 (and the HuC6280A, which differs only in its sound unit) | PC Engine, TurboGrafx-16, SuperGrafx | a 65C02 with the Rockwell bit instructions, about twenty more instructions (block transfers `TII`/`TAI`/..., `SXY`, `BSR`, `TST`, `TAM`/`TMA`, `ST0`-`ST2`, the `T` flag), its own timing, eight memory-mapping registers, the zero page and stack at `$2000`/`$2100`, and its own vectors. See below |
 | `Mos65SC02` | 65SC02 (GTE, CMD) | | the same instruction set as the Synertek chip; tested with its data, as there is none of its own |
+
+### The HuC6280
+
+The HuC6280 sees a 64 KB address space, but eight mapping registers turn each 8 KB
+slice of it into a bank of a 2 MB physical space. So your `Bus` is asked for
+**physical** addresses, through three methods you override instead of `read` and
+`write`:
+
+- `read_physical(addr: u32)` and `write_physical(addr: u32, value)`: every memory access.
+- `internal_cycle()`: a clock cycle in which the chip uses no bus (it has many).
+  Tick your timer and video chip here, as you do in a read or write.
+
+```rust
+use m6502::{Bus, Cpu, Huc6280};
+
+struct PcEngine {
+    rom: Vec<u8>,
+    ram: [u8; 0x8000], // banks $F8-$FB
+}
+
+impl Bus for PcEngine {
+    // Never called for this chip, but the trait requires them.
+    fn read(&mut self, _: u16) -> u8 { unreachable!() }
+    fn write(&mut self, _: u16, _: u8) { unreachable!() }
+
+    fn read_physical(&mut self, addr: u32) -> u8 {
+        match addr {
+            0x00_0000..=0x0F_FFFF => self.rom[addr as usize % self.rom.len()],
+            0x1F_0000..=0x1F_7FFF => self.ram[(addr & 0x7FFF) as usize],
+            _ => 0xFF, // the VDC, VCE, timer, I/O port and so on go here
+        }
+    }
+    fn write_physical(&mut self, addr: u32, value: u8) {
+        if let 0x1F_0000..=0x1F_7FFF = addr {
+            self.ram[(addr & 0x7FFF) as usize] = value;
+        }
+    }
+    fn internal_cycle(&mut self) {}
+}
+
+let mut bus = PcEngine { rom: vec![0xEA; 0x2000], ram: [0; 0x8000] };
+let mut cpu = Cpu::<Huc6280>::default();
+cpu.reset(&mut bus); // maps bank $00 into the top 8 KB, then reads the reset vector
+cpu.step(&mut bus);  // runs one instruction
+```
+
+Things to know:
+
+- `cpu.mpr()` and `cpu.set_mpr()` read and set the mapping registers. A program
+  changes them with `TAM` and `TMA`.
+- Zero page is at `$2000` and the stack at `$2100` (logical), as on the real chip.
+- Vectors: IRQ2 and `BRK` `$FFF6`, IRQ1 `$FFF8`, timer `$FFFA`, NMI `$FFFC`, reset
+  `$FFFE`. The core takes IRQ1 unless your `Bus::irq_vector` returns another.
+- `cpu.high_speed()` says whether `CSH` chose the 7.16 MHz clock.
+- Not in the CPU, so yours to provide: the timer, the interrupt masks, the I/O port,
+  the VDC, the VCE and the sound unit.
+
+The tests are Mesen-generated data, so the chip is only as accurate as Mesen. Not
+checked: interrupt timing (the data has none, so the core assumes the NMOS polling),
+the reset sequence, and a `TMA` with a mask of zero (undefined).
+
+**Open questions.** There is no public datasheet, and the emulators disagree on
+four points. We follow the Mesen data in each case.
+
+| | Mesen (we follow) | MAME and Mednafen | Real hardware |
+|---|---|---|---|
+| `TMA` with several mask bits | ORs the registers | highest bit wins | unknown |
+| `TSB`/`TRB` Z flag | `A & M` before the change | zero test of the new value | unknown |
+| `CSH`/`CSL` clear T | yes | no | unknown |
+| `PLP`/`RTI` B bit | cleared | MAME sets it, Mednafen keeps it | not a real bit |
+
+`TSB`/`TRB` setting N and V from the operand is agreed by all three.
+
+There is no public datasheet for this chip. Besides the Mesen data, the T flag, the
+power-up state, the interrupt entry and the `ST0`-`ST2` addressing follow Charles
+MacDonald's notes on the PC Engine / TurboGrafx-16, which he tested on a real console,
+and the MAME and Mednafen HuC6280 cores were used to cross-check timings. Our thanks
+to him and to those projects.
 
 ### Picking the chip at run time
 
-`Model` lists every 6502-family chip, including ones that are not implemented
-yet (the HuC6280 and the 65C816). `AnyCpu` builds one from a
-`Model`. It **panics** for a chip that is not implemented, so a missing chip
-can never quietly run as the wrong one; `try_new` returns an error instead.
+`Model` lists every 6502-family chip, including two that are not in this crate:
+the 65C816 and 65C802 are a different core with 24-bit addresses and live in the
+separate `m65C816` crate. `AnyCpu` builds the others from a `Model`. It **panics**
+for a chip that is not here (the message says to use the `m65C816` crate), so a
+missing chip can never quietly run as the wrong one; `try_new` returns an error
+instead.
 
 ```rust
 use m6502::{AnyCpu, Model};
@@ -207,8 +289,10 @@ assert_eq!(cpu.model(), Model::Ricoh2A03);
 
 assert!(Model::Mos6510.is_implemented());
 assert!(Model::Wdc65C02.is_implemented());
-assert!(!Model::Hudson6280.is_implemented());
-assert!(AnyCpu::try_new(Model::Hudson6280).is_err());
+assert!(Model::Hudson6280.is_implemented());
+// The 65C816 is a different core, in the `m65C816` crate.
+assert!(!Model::Wdc65C816.is_implemented());
+assert!(AnyCpu::try_new(Model::Wdc65C816).is_err());
 ```
 
 ## The control pins: SYNC, RDY and SO
@@ -306,9 +390,8 @@ assert_eq!(second.text, "JMP $0300");
 
 * **Timing of the rest of the machine.** The core knows nothing of video, sound
   or timers; they belong in your `Bus`.
-* **The earliest 6502 (no working `ROR`), the HuC6280 and the 65C816.** They are
-  in the `Model` list; until they are written they are refused rather than
-  approximated.
+* **The 65C816 and 65C802.** They are in the `Model` list but live in a separate
+  crate (`m65C816`): asking for one here is refused rather than approximated.
 * **Anything beyond the pins above**: no `BE` (bus enable), `MLB` (memory lock)
   or `VPB` (vector pull) outputs, and no `PHI1`/`PHI2` clock phases. The core
   works in whole clock cycles.
@@ -346,6 +429,7 @@ Each chip is run against established, independent test suites:
 | [Tom Seddon's 6502 tests](https://github.com/tom-seddon/6502-tests) | the undocumented NMOS opcodes (`anc`, `arr`, `asr`, `dcp`, `isb`, `lax`, `rla`, `rra`, `sax`, `slo`, `sre`, `usbc`...) and decimal-mode `ADC`/`SBC` with invalid BCD operands, compared with a simulation from documented instructions; 1.9 billion cycles on the NMOS chip; and decimal `ADC`/`SBC` on the 65C02 | NMOS 6502, all 65C02s |
 | [perfect6502](https://github.com/mist64/perfect6502), a simulation of the original 6502's transistors (the visual6502 netlist) | thousands of random programs, run with IRQ and NMI raised and dropped at random cycles, comparing the address, data and direction of every cycle. This is what checks when an interrupt is taken, `BRK` hijacking, and the delays after `CLI` and branches. Opcodes that jam the chip or that the simulation and the SingleStepTests disagree on (`ANC`, `ALR`, `ARR`, `LAS`...) are left out | NMOS 6502 |
 | Michael Steil's [measurement of the early 6502's `ROR`](https://www.pagetable.com/?p=406), plus the SingleStepTests for every other opcode | `ROR A` shifts left with the carry unchanged (every input value, both carries, and the flags as the chip's PHP/PLA output recorded them). Every opcode but the rotate-right ones passes the NMOS data | the earliest 6502 |
+| [SingleStepTests for the HuC6280](https://github.com/SingleStepTests/huc6280) (generated with Mesen, so only as accurate as Mesen) | every opcode, 2,500 cases each, with the registers, the eight mapping registers, memory and every bus cycle (read, write or none). Block transfers are checked for their first 500 cycles and total length. Not checked: interrupts, reset, and `TMA` with a zero mask | HuC6280 |
 | The [WDC W65C02S datasheet](https://www.westerndesigncenter.com/wdc/documentation/w65c02s.pdf) | the opcode matrix (all 212 defined opcodes, and that every other opcode is a NOP), and the instruction times of Table 4-1 and Table 7-1 | WDC |
 
 Some behaviour no suite reaches, so the crate's own tests (in `tests/`) cover it:

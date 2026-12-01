@@ -33,6 +33,7 @@ mod addressing;
 pub mod bus;
 mod control;
 pub mod disasm;
+mod huc6280;
 mod instructions;
 pub mod model;
 pub mod opcodes;
@@ -43,7 +44,8 @@ pub use bus::{Bus, RamBus};
 pub use model::{AnyCpu, Model, NotImplemented};
 pub use registers::{Registers, flags};
 pub use variant::{
-    Mos65SC02, Mos6510, Nmos, NmosRevA, Ricoh2A03, Rockwell65C02, Synertek65C02, Variant, Wdc65C02,
+    Huc6280, Mos65SC02, Mos6510, Nmos, NmosRevA, Ricoh2A03, Rockwell65C02, Synertek65C02, Variant,
+    Wdc65C02,
 };
 
 use opcodes::{Mnemonic, Mode};
@@ -84,6 +86,12 @@ pub struct Cpu<V: Variant = Nmos> {
     /// Set by `WAI` (65C02): the chip is waiting for an interrupt.
     #[cfg_attr(feature = "serde", serde(default))]
     waiting: bool,
+    /// The HuC6280's eight memory-mapping registers (unused by the other chips).
+    #[cfg_attr(feature = "serde", serde(default))]
+    mpr: [u8; 8],
+    /// The HuC6280 runs at 7.16 MHz after `CSH` and at 1.79 MHz after `CSL`.
+    #[cfg_attr(feature = "serde", serde(default))]
+    high_speed: bool,
     /// The "magic" constant of the unstable `XAA` and `LXA` opcodes.
     #[cfg_attr(feature = "serde", serde(default = "default_magic"))]
     magic: u8,
@@ -112,6 +120,28 @@ impl<V: Variant> Cpu<V> {
         V::MODEL
     }
 
+    /// The Hudson HuC6280's memory-mapping registers: register `n` supplies the
+    /// bank (8 KiB) for logical addresses `n * $2000` to `n * $2000 + $1FFF`.
+    /// `TAM` writes them and `TMA` reads them. The other chips do not use
+    /// them. A machine for the HuC6280 sets these (usually by running the
+    /// program, which starts by mapping its memory), and reads them to decode
+    /// the physical addresses in [`Bus::read_physical`].
+    pub fn mpr(&self) -> [u8; 8] {
+        self.mpr
+    }
+
+    /// Set the HuC6280's mapping registers. See [`Cpu::mpr`].
+    pub fn set_mpr(&mut self, mpr: [u8; 8]) {
+        self.mpr = mpr;
+    }
+
+    /// Has the HuC6280 been put in its fast mode (`CSH`, 7.16 MHz) rather than
+    /// the slow one (`CSL`, 1.79 MHz, the state after reset)? The core counts
+    /// the same cycles in both; the machine decides how long they take.
+    pub fn high_speed(&self) -> bool {
+        self.high_speed
+    }
+
     /// Set the "magic" constant that the unstable undocumented opcodes `XAA`
     /// (`$8B`) and `LXA` (`$AB`) OR into A before the AND. Real chips differ
     /// from one another, and with temperature, so there is no one right value.
@@ -125,7 +155,12 @@ impl<V: Variant> Cpu<V> {
         Cpu {
             regs: Registers {
                 sp: 0xFD,
-                p: flags::IRQ_DISABLE | flags::UNUSED,
+                // On the HuC6280 bit 5 is the T flag, which is clear at power-up.
+                p: if V::HUC {
+                    flags::IRQ_DISABLE
+                } else {
+                    flags::IRQ_DISABLE | flags::UNUSED
+                },
                 ..Registers::default()
             },
             cycles: 0,
@@ -134,6 +169,8 @@ impl<V: Variant> Cpu<V> {
             pending: 0,
             jammed: false,
             waiting: false,
+            mpr: [0; 8],
+            high_speed: false,
             magic: instructions::DEFAULT_MAGIC,
             interrupt_taken: false,
             variant: PhantomData,
@@ -145,12 +182,20 @@ impl<V: Variant> Cpu<V> {
     pub fn reset(&mut self, bus: &mut impl Bus) {
         self.jammed = false;
         self.waiting = false;
+        if V::HUC {
+            // After a reset bank $00 is mapped into the top page, so the
+            // reset vector is read from the start of the first ROM bank.
+            self.mpr[7] = 0;
+            // It also starts in the slow clock mode with the T flag clear.
+            self.high_speed = false;
+            self.regs.set_flag(flags::MEMORY, false);
+        }
         // RDY has no effect while the chip is being reset, so these reads do
         // not wait for it.
         self.read_ignoring_rdy(bus, self.regs.pc);
         self.read_ignoring_rdy(bus, self.regs.pc);
         for _ in 0..3 {
-            self.read_ignoring_rdy(bus, registers::STACK_PAGE | self.regs.sp as u16);
+            self.read_ignoring_rdy(bus, V::STACK_PAGE | self.regs.sp as u16);
             self.regs.sp = self.regs.sp.wrapping_sub(1);
         }
         self.regs.set_flag(flags::IRQ_DISABLE, true);
@@ -160,8 +205,8 @@ impl<V: Variant> Cpu<V> {
         self.irq_disable_at_poll = true;
         self.clear_nmi();
         self.pending = 0;
-        let low = self.read_ignoring_rdy(bus, RESET_VECTOR);
-        let high = self.read_ignoring_rdy(bus, RESET_VECTOR + 1);
+        let low = self.read_ignoring_rdy(bus, V::RESET_VECTOR);
+        let high = self.read_ignoring_rdy(bus, V::RESET_VECTOR + 1);
         self.regs.pc = u16::from_le_bytes([low, high]);
     }
 
@@ -182,11 +227,12 @@ impl<V: Variant> Cpu<V> {
             if nmi {
                 self.clear_nmi();
                 self.interrupt_taken = true;
-                self.enter_interrupt(bus, NMI_VECTOR);
+                self.enter_interrupt(bus, V::NMI_VECTOR);
                 self.irq_disable_at_poll = true;
             } else if irq && !self.irq_disable_at_poll {
                 self.interrupt_taken = true;
-                self.enter_interrupt(bus, IRQ_VECTOR);
+                let vector = bus.irq_vector(V::IRQ_VECTOR);
+                self.enter_interrupt(bus, vector);
                 self.irq_disable_at_poll = true; // entering an interrupt sets the I flag
             } else {
                 self.execute_next_instruction(bus);
@@ -210,7 +256,7 @@ impl<V: Variant> Cpu<V> {
             self.clear_nmi();
             self.waiting = false;
             self.interrupt_taken = true;
-            self.enter_interrupt(bus, NMI_VECTOR);
+            self.enter_interrupt(bus, V::NMI_VECTOR);
             self.irq_disable_at_poll = true;
         } else if irq {
             self.waiting = false;
@@ -218,7 +264,8 @@ impl<V: Variant> Cpu<V> {
                 self.execute_next_instruction(bus);
             } else {
                 self.interrupt_taken = true;
-                self.enter_interrupt(bus, IRQ_VECTOR);
+                let vector = bus.irq_vector(V::IRQ_VECTOR);
+                self.enter_interrupt(bus, vector);
                 self.irq_disable_at_poll = true;
             }
         } else {
@@ -233,6 +280,9 @@ impl<V: Variant> Cpu<V> {
     }
 
     fn execute_next_instruction(&mut self, bus: &mut impl Bus) {
+        if V::HUC {
+            return self.huc_instruction(bus);
+        }
         let opcode = self.fetch_opcode(bus);
         let (mnemonic, mode) = V::decode(opcode);
         // CLI, SEI and PLP change I after the poll, so the poll saw the old value.
@@ -293,7 +343,11 @@ impl<V: Variant> Cpu<V> {
     /// A read cycle that does not wait for RDY (used by reset).
     fn read_ignoring_rdy(&mut self, bus: &mut impl Bus, addr: u16) -> u8 {
         self.cycles += 1;
-        let value = bus.read(addr);
+        let value = if V::HUC {
+            bus.read_physical(self.physical(addr))
+        } else {
+            bus.read(addr)
+        };
         self.sample_so(bus);
         value
     }
@@ -301,15 +355,42 @@ impl<V: Variant> Cpu<V> {
     fn write(&mut self, bus: &mut impl Bus, addr: u16, value: u8) {
         self.wait_while_not_ready(bus, addr, true);
         self.cycles += 1;
-        bus.write(addr, value);
+        if V::HUC {
+            bus.write_physical(self.physical(addr), value);
+        } else {
+            bus.write(addr, value);
+        }
         self.sample_so(bus);
+    }
+
+    /// A cycle that does not use the bus (the HuC6280 has many).
+    fn idle(&mut self, bus: &mut impl Bus) {
+        self.cycles += 1;
+        bus.internal_cycle();
+        self.sample_so(bus);
+    }
+
+    fn idle_last(&mut self, bus: &mut impl Bus) {
+        self.poll(bus);
+        self.idle(bus);
+    }
+
+    /// The HuC6280's memory mapping: the top three bits of a logical address
+    /// choose one of eight mapping registers, which supplies the bank (the
+    /// top eight bits) of a 21-bit physical address.
+    fn physical(&self, addr: u16) -> u32 {
+        u32::from(self.mpr[usize::from(addr >> 13)]) << 13 | u32::from(addr & 0x1FFF)
     }
 
     /// The read cycle that fetches an opcode: SYNC is high.
     fn fetch_opcode(&mut self, bus: &mut impl Bus) -> u8 {
         self.wait_while_not_ready(bus, self.regs.pc, false);
         self.cycles += 1;
-        let value = bus.read_opcode(self.regs.pc);
+        let value = if V::HUC {
+            bus.read_physical(self.physical(self.regs.pc))
+        } else {
+            bus.read_opcode(self.regs.pc)
+        };
         self.sample_so(bus);
         self.regs.pc = self.regs.pc.wrapping_add(1);
         value
@@ -418,13 +499,13 @@ impl<V: Variant> Cpu<V> {
     }
 
     fn push(&mut self, bus: &mut impl Bus, value: u8) {
-        self.write(bus, registers::STACK_PAGE | self.regs.sp as u16, value);
+        self.write(bus, V::STACK_PAGE | self.regs.sp as u16, value);
         self.regs.sp = self.regs.sp.wrapping_sub(1);
     }
 
     fn pull(&mut self, bus: &mut impl Bus) -> u8 {
         self.regs.sp = self.regs.sp.wrapping_add(1);
-        self.read(bus, registers::STACK_PAGE | self.regs.sp as u16)
+        self.read(bus, V::STACK_PAGE | self.regs.sp as u16)
     }
 
     /// A read whose result is thrown away. The CPU does these while it is
