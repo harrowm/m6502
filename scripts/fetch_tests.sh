@@ -8,6 +8,8 @@
 #                              decimal test from it (needs `brew install cc65`)
 #   testdata/nes/              NES CPU test ROMs (nestest and blargg's CPU tests) from
 #                              christopherpow/nes-test-roms, and nestest.log
+#   testdata/tom_seddon/       Tom Seddon's undocumented-opcode and BCD tests
+#   testdata/perfect6502/      transistor-level 6502 simulation, and its `trace` driver
 #   testdata/mre_interrupt/    prebuilt interrupt test (from the mre/mos6502 repo)
 set -euo pipefail
 
@@ -45,9 +47,29 @@ clone https://github.com/amb5l/6502_65C02_functional_tests.git testdata/amb5l_ca
 if command -v ca65 >/dev/null && command -v ld65 >/dev/null; then
     (cd testdata/amb5l_ca65/ca65 &&
         ca65 -l 6502_decimal_test.lst 6502_decimal_test.ca65 &&
-        ld65 6502_decimal_test.o -o 6502_decimal_test.bin -C example.cfg 2>/dev/null)
+        ld65 6502_decimal_test.o -o 6502_decimal_test.bin -C example.cfg 2>/dev/null &&
+        # The same test for the 65C02 (cputype = 1): N, V and Z are valid in
+        # decimal mode there, and the results differ in some cases.
+        sed 's/^cputype = 0/cputype = 1/' 6502_decimal_test.ca65 > 65C02_decimal_test.ca65 &&
+        ca65 -l 65C02_decimal_test.lst 65C02_decimal_test.ca65 &&
+        ld65 65C02_decimal_test.o -o 65C02_decimal_test.bin -C example.cfg 2>/dev/null)
 else
     echo "NOTE: ca65 not found (brew install cc65); decimal test will be skipped"
+fi
+
+# Tom Seddon's tests of undocumented opcodes and decimal mode (GPL-3.0: fetched,
+# never committed). The prebuilt "generic" image in releases/ is what we run.
+clone https://github.com/tom-seddon/6502-tests.git testdata/tom_seddon
+
+# perfect6502: the visual6502 transistor-level simulation of the NMOS 6502 (MIT).
+# tests/perfect6502.rs runs random programs, with interrupts, on it and on us and
+# compares every cycle. tools/perfect_trace.c is our driver for it.
+clone https://github.com/mist64/perfect6502.git testdata/perfect6502
+if command -v cc >/dev/null; then
+    (cd testdata/perfect6502 &&
+        cc -O2 -I. -o trace ../../tools/perfect_trace.c netlist_sim.c 2>/dev/null)
+else
+    echo "NOTE: no C compiler; the perfect6502 comparison will be skipped"
 fi
 
 # Prebuilt interrupt test image (the "concurrent BRK and NMI" check is disabled).

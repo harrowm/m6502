@@ -23,6 +23,10 @@ a future Acorn Electron emulator and a BBC emulator.
   all chips (65C02 unverified). SingleStep does not test this; tests/interrupts.rs and the NES
   blargg ROMs (tests/nes_roms.rs, tests/nes/) do. `Cpu::set_magic` sets the XAA/LXA constant
   (default $EE for SingleStep; the blargg ROMs want $FF).
+- tests/perfect6502.rs compares random programs + random IRQ/NMI with the visual6502 netlist
+  simulation (needs `cc`; PERFECT_CASES/PERFECT_SEED/PERFECT_DEBUG/PERFECT_SWEEP env vars).
+  NMI test pulses are >= 3 cycles: the chip loses 1-cycle pulses that arrive in cycles 5-6 of
+  an interrupt entry, which the edge-only Bus API cannot express.
 - Where the real chip and the WDC datasheet disagree, tests follow the chip (opcode 5C = 4
   cycles, INC/DEC abs,X = 7 cycles within page). 65SC02 shares the Synertek table/data.
 
@@ -32,15 +36,15 @@ cargo is not on PATH in the Bash tool:
 `export PATH="$HOME/.rustup/toolchains/stable-aarch64-apple-darwin/bin:$PATH"`.
 
 ```sh
-./scripts/fetch_tests.sh                       # ~5.7 GB into ./testdata (git-ignored; already present on the owner's Mac)
-REQUIRE_TEST_DATA=1 cargo test --all-features  # 89 tests = ~17.9M SingleStep cases + Dormann programs
+./scripts/fetch_tests.sh                       # ~5.8 GB into ./testdata (git-ignored; already present on the owner's Mac); also builds tools/perfect_trace.c (needs `cc`)
+REQUIRE_TEST_DATA=1 cargo test --all-features  # ~110 tests = ~17.9M SingleStep cases + Dormann, NES ROMs (nestest, blargg), Tom Seddon, perfect6502
 cargo clippy --all-targets --all-features -- -D warnings
 cargo build --no-default-features --target thumbv7em-none-eabi   # no_std check
 cargo run --release --example bench            # ~1,200 M cycles/s on an Apple M4
 cargo llvm-cov --all-features --no-report && ./scripts/check_coverage.sh   # floor 95 (measures ~95.6)
 ```
 
-The decimal test needs `ca65` (`brew install cc65`). `CASE_COUNT_FILE=path` makes the
+The decimal tests (NMOS and 65C02) need `ca65` (`brew install cc65`); the perfect6502 comparison needs a C compiler. `CASE_COUNT_FILE=path` makes the
 SingleStep suites append their case count (CI uses it for the badge).
 
 ## Releasing

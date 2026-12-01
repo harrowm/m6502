@@ -178,7 +178,14 @@ impl<V: Variant> Cpu<V> {
             // The CMOS chip also clears D when it takes an interrupt.
             self.regs.set_flag(flags::DECIMAL, false);
         }
-        self.regs.pc = self.read_u16(bus, vector);
+        let low = self.read(bus, vector);
+        if vector == NMI_VECTOR {
+            // An NMI edge that arrives while an NMI is being entered, up to and
+            // including the cycle that reads the low byte of the vector, is lost.
+            self.clear_nmi();
+        }
+        let high = self.read(bus, vector.wrapping_add(1));
+        self.regs.pc = u16::from_le_bytes([low, high]);
         self.interrupt_entered();
     }
 

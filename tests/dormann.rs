@@ -13,7 +13,7 @@ mod common;
 
 use std::path::Path;
 
-use m6502::{Bus, Cpu, Nmos, RamBus, Rockwell65C02, Variant, Wdc65C02};
+use m6502::{Bus, Cpu, Mos65SC02, Nmos, RamBus, Rockwell65C02, Synertek65C02, Variant, Wdc65C02};
 
 const TEST_DIR: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -72,16 +72,17 @@ fn functional_test() {
 }
 
 /// Bruce Clark's exhaustive decimal-mode test (every ADC and SBC combination
-/// of operands and carry, checking A, N, V, Z and C).
+/// of operands and carry, checking A, N, V, Z and C), in its NMOS or 65C02 form
+/// (`binary` is `6502_decimal_test.bin` or `65C02_decimal_test.bin`).
 ///
 /// The shipped Dormann repo only has the source, so `scripts/fetch_tests.sh`
-/// builds a binary with ca65 from the ca65 port of the source.
-#[test]
-fn decimal_test() {
+/// builds the binaries with ca65 from the ca65 port of the source.
+fn decimal<V: Variant>(binary: &str) {
     let image = Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/testdata/amb5l_ca65/ca65/6502_decimal_test.bin"
-    ));
+        "/testdata/amb5l_ca65/ca65"
+    ))
+    .join(binary);
     if !image.exists() {
         common::skipped(format!(
             "{image:?} not found. Run scripts/fetch_tests.sh (needs ca65)."
@@ -93,14 +94,29 @@ fn decimal_test() {
     const ERROR_FLAG: usize = 0x000B; // zero page; 0 = passed, 1 = failed
 
     let mut bus = RamBus::new();
-    load_image(&mut bus.memory[..], image);
-    let (trap, cycles) = run_until_trap::<Nmos>(&mut bus, START);
+    load_image(&mut bus.memory[..], &image);
+    let (trap, cycles) = run_until_trap::<V>(&mut bus, START);
     assert_eq!(trap, DONE, "unexpected trap at {trap:#06x}");
     assert_eq!(
         bus.memory[ERROR_FLAG], 0,
         "decimal mode result differs from Bruce Clark's model"
     );
     eprintln!("decimal test passed after {cycles} cycles");
+}
+
+#[test]
+fn decimal_test() {
+    decimal::<Nmos>("6502_decimal_test.bin");
+}
+
+/// The 65C02 form: N, V and Z are valid in decimal mode, and some results
+/// differ from the NMOS chip. Every maker's 65C02 behaves the same.
+#[test]
+fn decimal_test_65c02() {
+    decimal::<Wdc65C02>("65C02_decimal_test.bin");
+    decimal::<Rockwell65C02>("65C02_decimal_test.bin");
+    decimal::<Synertek65C02>("65C02_decimal_test.bin");
+    decimal::<Mos65SC02>("65C02_decimal_test.bin");
 }
 
 /// Dormann's interrupt test. It needs a "feedback register" at $BFFC: the

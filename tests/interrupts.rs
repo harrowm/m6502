@@ -304,19 +304,36 @@ fn an_nmi_that_arrives_after_the_vector_has_been_chosen_waits_for_the_next_step(
 }
 
 #[test]
-fn a_second_nmi_during_an_nmi_entry_is_not_a_hijack_and_is_taken_straight_after() {
-    let mut bus = ScriptedBus::new(&[0xEA, 0xEA]);
+fn an_nmi_edge_during_an_nmi_entry_is_lost_as_on_the_chip() {
+    // Found by comparing with the transistor-level simulation (tests/perfect6502.rs):
+    // an edge that arrives up to the cycle that reads the low byte of the NMI
+    // vector is forgotten.
+    let mut bus = ScriptedBus::new(&[0xEA, 0xEA, 0xEA]);
     let mut cpu = cpu();
     bus.nmi_edges.push_back(0);
-    bus.nmi_edges.push_back(3);
+    bus.nmi_edges.push_back(8); // the NOP is cycles 1-2, so this is the vector's low byte
     cpu.step(&mut bus); // NOP
-    cpu.step(&mut bus); // first NMI entry; the second edge arrives during it
+    cpu.step(&mut bus); // NMI entry
     assert_eq!(cpu.regs.pc, NMI_HANDLER);
     assert_eq!(0xFF - cpu.regs.sp, 3);
+    cpu.step(&mut bus); // the handler's RTI
+    cpu.step(&mut bus); // the NOP: no second NMI
+    assert!(!cpu.took_interrupt());
+    assert_eq!(cpu.regs.pc, START + 2);
+}
+
+#[test]
+fn an_nmi_edge_in_the_last_cycle_of_an_nmi_entry_is_taken_after_the_handlers_first_instruction() {
+    let mut bus = ScriptedBus::new(&[0xEA, 0xEA, 0xEA]);
+    let mut cpu = cpu();
+    bus.nmi_edges.push_back(0);
+    bus.nmi_edges.push_back(9); // the high byte of the vector
+    cpu.step(&mut bus); // NOP
+    cpu.step(&mut bus); // NMI entry
     cpu.step(&mut bus); // the handler's first instruction (RTI) runs first
     assert!(!cpu.took_interrupt());
     assert_eq!(cpu.regs.sp, 0xFF);
-    cpu.step(&mut bus); // and now the second NMI is taken
+    cpu.step(&mut bus); // and now the second NMI
     assert!(cpu.took_interrupt());
     assert_eq!(0xFF - cpu.regs.sp, 3);
 }
