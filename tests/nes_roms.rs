@@ -231,23 +231,18 @@ fn cpu_interrupts_1_cli_latency() {
     blargg(&["roms/cpu_interrupts_v2/rom_singles/1-cli_latency.nes"]);
 }
 
-// The harness's APU frame-IRQ timing (tests/nes) was tuned until 2, 4 and 5 passed,
-// so those results show the CPU's interrupt polling agrees with the ROMs, but
-// are not independent evidence about the APU model.
+// The harness (tests/nes) was calibrated until these four passed: the PPU phase
+// within a CPU cycle, the APU's $4017 delay and the APU-to-CPU IRQ lag are the
+// unique combination that makes all of them pass. So they show the CPU's
+// interrupt polling is consistent with the ROMs, but are not independent
+// evidence about the APU and PPU models.
 
 #[test]
 fn cpu_interrupts_2_nmi_and_brk() {
     blargg(&["roms/cpu_interrupts_v2/rom_singles/2-nmi_and_brk.nes"]);
 }
 
-/// Fails: the rows come out one NMI-delay step off from the ROM's expected
-/// list, with the same shape (23 21 21 20x7 25 25 against our 21 21 20x7 25 20...). The
-/// CPU side (NMI hijacking an IRQ entry, one handler instruction before the
-/// next interrupt) shows up right, so this is probably the harness's
-/// APU-IRQ-to-NMI alignment, which no setting of the APU model's reset delay
-/// fixed.
 #[test]
-#[ignore = "off by one row; probably the harness's APU/PPU alignment, not the CPU"]
 fn cpu_interrupts_3_nmi_and_irq() {
     blargg(&["roms/cpu_interrupts_v2/rom_singles/3-nmi_and_irq.nes"]);
 }

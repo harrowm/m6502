@@ -144,12 +144,27 @@ impl Nes {
 
     // ---- clocking ---------------------------------------------------------
 
-    /// Advance the PPU three dots and the APU one cycle.
+    /// Where in a CPU cycle the CPU's access happens, in PPU dots (of 3). The
+    /// PPU is two dots into the cycle when a register is read or written, and
+    /// the third dot, the APU's step and the CPU's interrupt sampling come
+    /// after. Blargg's interrupt ROMs only pass with this phase (0 and 1 do
+    /// not; 3 fails `3-nmi_and_irq`).
+    const DOTS_BEFORE_ACCESS: u32 = 2;
+
+    /// Start a CPU cycle: the PPU runs up to the point of the access.
     fn tick(&mut self) {
         self.cycles += 1;
-        for _ in 0..3 {
+        for _ in 0..Self::DOTS_BEFORE_ACCESS {
             self.ppu_dot();
         }
+    }
+
+    /// Finish a CPU cycle: the rest of the PPU's dots, and the APU's cycle.
+    fn finish_cycle(&mut self) {
+        for _ in Self::DOTS_BEFORE_ACCESS..3 {
+            self.ppu_dot();
+        }
+        self.apu_cycle();
     }
 
     fn ppu_dot(&mut self) {
@@ -416,7 +431,7 @@ impl Nes {
     /// One cycle of DMA: halt (and align), then 256 pairs of read and write.
     fn dma_cycle(&mut self) {
         self.tick();
-        self.apu_cycle();
+        self.finish_cycle();
         let Some(mut dma) = self.dma.take() else {
             return;
         };
@@ -446,7 +461,7 @@ impl Bus for Nes {
     fn read(&mut self, addr: u16) -> u8 {
         self.tick();
         self.latch = self.access_read(addr);
-        self.apu_cycle();
+        self.finish_cycle();
         self.latch
     }
 
@@ -454,7 +469,7 @@ impl Bus for Nes {
         self.tick();
         self.latch = value;
         self.access_write(addr, value);
-        self.apu_cycle();
+        self.finish_cycle();
     }
 
     fn rdy(&mut self) -> bool {
