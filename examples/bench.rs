@@ -4,20 +4,27 @@
 //!
 //! ```text
 //! cargo run --release --example bench
+//! cargo run --release --example bench -- --chip 65c02 --lines --runs 10
 //! ```
+//!
+//! Options: `--chip nmos|6510|2a03|65c02` (default: all four), `--lines` (a bus
+//! whose IRQ and NMI lines are real fields, so the interrupt checks cannot be
+//! optimised away: closer to a real machine), `--runs N` (default 3). One chip
+//! with many runs makes a good target for a profiler (see the notes in
+//! `CLAUDE.md`).
 //!
 //! Each chip is run three times and the fastest run is reported, to leave out
 //! the noise of a busy machine.
 //!
-//! Only the CPU is measured: the bus is plain RAM, so a real machine, which has
-//! to do its video, sound and timers on every cycle, will be slower.
+//! Only the CPU is measured: the bus is plain RAM (or RAM and two interrupt
+//! lines), so a real machine, which has to do its video, sound and timers on
+//! every cycle, will be slower.
 
 use std::time::Instant;
 
 use m6502::{Bus, Cpu, Mos6510, Nmos, RamBus, Ricoh2A03, Variant, Wdc65C02};
 
 const CYCLES: u64 = 200_000_000;
-const RUNS: usize = 3;
 
 /// The program, at $0200. It never stops.
 ///
@@ -51,10 +58,73 @@ const PROGRAM: [u8; 25] = [
     0xEA, // (padding)
 ];
 
+/// What the benchmark needs of a bus.
+trait BenchBus: Bus {
+    fn new() -> Self;
+    fn ram(&mut self) -> &mut RamBus;
+}
+
+/// Plain RAM: the default interrupt methods, which the compiler can remove.
+struct Plain(RamBus);
+
+impl Bus for Plain {
+    fn read(&mut self, addr: u16) -> u8 {
+        self.0.read(addr)
+    }
+    fn write(&mut self, addr: u16, value: u8) {
+        self.0.write(addr, value)
+    }
+}
+
+impl BenchBus for Plain {
+    fn new() -> Self {
+        Plain(RamBus::new())
+    }
+    fn ram(&mut self) -> &mut RamBus {
+        &mut self.0
+    }
+}
+
+/// RAM with IRQ and NMI lines that are real fields, so nothing about them can
+/// be optimised away.
+struct WithLines {
+    ram: RamBus,
+    irq: bool,
+    nmi: bool,
+}
+
+impl Bus for WithLines {
+    fn read(&mut self, addr: u16) -> u8 {
+        self.ram.read(addr)
+    }
+    fn write(&mut self, addr: u16, value: u8) {
+        self.ram.write(addr, value)
+    }
+    fn irq_asserted(&mut self) -> bool {
+        std::hint::black_box(self.irq)
+    }
+    fn take_nmi_edge(&mut self) -> bool {
+        std::mem::take(&mut self.nmi)
+    }
+}
+
+impl BenchBus for WithLines {
+    fn new() -> Self {
+        WithLines {
+            ram: RamBus::new(),
+            irq: false,
+            nmi: false,
+        }
+    }
+    fn ram(&mut self) -> &mut RamBus {
+        &mut self.ram
+    }
+}
+
 /// Million emulated cycles a second, from one run of `CYCLES` cycles.
-fn one_run<V: Variant>() -> f64 {
-    let mut bus = RamBus::new();
-    bus.memory[0x0200..0x0200 + PROGRAM.len()].copy_from_slice(&PROGRAM);
+fn one_run<V: Variant, B: BenchBus>() -> f64 {
+    let mut bus = B::new();
+    bus.ram().memory[0x0200..0x0200 + PROGRAM.len()].copy_from_slice(&PROGRAM);
     bus.write(0xFFFC, 0x00);
     bus.write(0xFFFD, 0x02);
     let mut cpu = Cpu::<V>::default();
@@ -67,8 +137,8 @@ fn one_run<V: Variant>() -> f64 {
     cpu.cycles as f64 / start.elapsed().as_secs_f64() / 1e6
 }
 
-fn run<V: Variant>(name: &str) {
-    let megahertz = (0..RUNS).map(|_| one_run::<V>()).fold(0.0, f64::max);
+fn run<V: Variant, B: BenchBus>(name: &str, runs: usize) {
+    let megahertz = (0..runs).map(|_| one_run::<V, B>()).fold(0.0, f64::max);
     println!(
         "{name:<12} {megahertz:6.0} million cycles a second: {:5.0}x a 1 MHz chip, {:5.0}x a 2 MHz one",
         megahertz,
@@ -76,12 +146,43 @@ fn run<V: Variant>(name: &str) {
     );
 }
 
+fn run_chips<B: BenchBus>(chip: &str, runs: usize) {
+    let all = chip == "all";
+    if all || chip == "nmos" {
+        run::<Nmos, B>("NMOS 6502", runs);
+    }
+    if all || chip == "6510" {
+        run::<Mos6510, B>("6510", runs);
+    }
+    if all || chip == "2a03" {
+        run::<Ricoh2A03, B>("Ricoh 2A03", runs);
+    }
+    if all || chip == "65c02" {
+        run::<Wdc65C02, B>("WDC 65C02", runs);
+    }
+}
+
 fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let value = |flag: &str| {
+        args.iter()
+            .position(|a| a == flag)
+            .and_then(|i| args.get(i + 1))
+    };
+    let chip = value("--chip").map_or("all".to_string(), |c| c.to_lowercase());
+    let runs: usize = value("--runs").map_or(3, |r| r.parse().expect("--runs needs a number"));
+    let lines = args.iter().any(|a| a == "--lines");
     println!(
-        "{CYCLES} cycles of a mixed program on each chip, best of {RUNS} (RAM only, no devices):"
+        "{CYCLES} cycles of a mixed program on each chip, best of {runs} ({}):",
+        if lines {
+            "RAM and IRQ/NMI lines, no other devices"
+        } else {
+            "RAM only, no devices"
+        }
     );
-    run::<Nmos>("NMOS 6502");
-    run::<Mos6510>("6510");
-    run::<Ricoh2A03>("Ricoh 2A03");
-    run::<Wdc65C02>("WDC 65C02");
+    if lines {
+        run_chips::<WithLines>(&chip, runs);
+    } else {
+        run_chips::<Plain>(&chip, runs);
+    }
 }

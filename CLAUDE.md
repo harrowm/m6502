@@ -2,7 +2,7 @@
 
 Cycle-accurate 6502-family CPU core in Rust, `no_std` (+alloc), no `unsafe`, optional `serde`.
 Licence MIT OR Apache-2.0 (MIT is the one GPL-2.0-only users such as atom-rs rely on).
-GitHub: harrowm/m6502. crates.io: `m6502` (0.2.0 published). Used by `~/atom-rs`; intended for
+GitHub: harrowm/m6502. crates.io: `m6502` (0.2.1 published). Used by `~/atom-rs`; intended for
 a future Acorn Electron emulator and a BBC emulator.
 
 ## Design
@@ -43,6 +43,8 @@ cargo is not on PATH in the Bash tool:
 REQUIRE_TEST_DATA=1 cargo test --all-features  # ~110 tests = ~17.9M SingleStep cases + Dormann, NES ROMs (nestest, blargg), Tom Seddon, perfect6502
 cargo clippy --all-targets --all-features -- -D warnings
 cargo build --no-default-features --target thumbv7em-none-eabi   # no_std check
+cargo run --release --example bench -- --chip 65c02 --lines --runs 6   # options: --chip, --lines (real IRQ/NMI fields), --runs
+scripts/profile.sh --chip 65c02 --lines --runs 12   # samply profile by source line (needs samply + `samply setup`; macOS)
 cargo run --release --example bench            # ~1,000-1,400 M cycles/s on a quiet Apple Silicon Mac (0.2.0 is ~1-8% slower than 0.1.2 on a bus with real IRQ lines)
 cargo llvm-cov --all-features --no-report && ./scripts/check_coverage.sh   # floor 95 (measures ~95.6)
 ```

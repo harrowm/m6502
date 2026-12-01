@@ -88,8 +88,8 @@ impl<V: Variant> Cpu<V> {
         // On the 65C02 `INC abs,X` and `DEC abs,X` always spend the extra
         // cycle, where the shifts only do when the index crosses a page.
         let operand_access = if V::CMOS
-            && mode == Mode::AbsoluteX
             && matches!(mnemonic, Mnemonic::INC | Mnemonic::DEC)
+            && matches!(mode, Mode::AbsoluteX)
         {
             Access::Write
         } else {

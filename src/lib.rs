@@ -235,11 +235,12 @@ impl<V: Variant> Cpu<V> {
     fn execute_next_instruction(&mut self, bus: &mut impl Bus) {
         let opcode = self.fetch_opcode(bus);
         let (mnemonic, mode) = V::decode(opcode);
-        let irq_disable_before = self.regs.flag(flags::IRQ_DISABLE);
+        // CLI, SEI and PLP change I after the poll, so the poll saw the old value.
+        let changes_i_late = matches!(mnemonic, Mnemonic::CLI | Mnemonic::SEI | Mnemonic::PLP);
+        let irq_disable_before = changes_i_late && self.regs.flag(flags::IRQ_DISABLE);
 
         self.execute(bus, mnemonic, mode);
 
-        let changes_i_late = matches!(mnemonic, Mnemonic::CLI | Mnemonic::SEI | Mnemonic::PLP);
         self.irq_disable_at_poll = if changes_i_late {
             irq_disable_before
         } else {
