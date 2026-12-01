@@ -7,6 +7,7 @@ use super::{Bus, Cpu, Variant, flags};
 impl<V: Variant> Cpu<V> {
     /// Relative branches. 2 cycles if not taken, 3 if taken, 4 if taken and
     /// the destination is on a different page.
+    #[inline(always)]
     pub(super) fn branch(&mut self, bus: &mut impl Bus, mnemonic: Mnemonic) {
         use Mnemonic::*;
         let regs = &self.regs;
@@ -41,6 +42,7 @@ impl<V: Variant> Cpu<V> {
         self.regs.pc = target;
     }
 
+    #[inline(always)]
     pub(super) fn jmp(&mut self, bus: &mut impl Bus, mode: Mode) {
         let low_byte = self.fetch(bus);
         if mode == Mode::Absolute {
@@ -74,6 +76,7 @@ impl<V: Variant> Cpu<V> {
         };
     }
 
+    #[inline(always)]
     pub(super) fn jsr(&mut self, bus: &mut impl Bus) {
         let low = self.fetch(bus);
         self.dummy_read(bus, V::STACK_PAGE | self.regs.sp as u16);
@@ -83,6 +86,7 @@ impl<V: Variant> Cpu<V> {
         self.regs.pc = u16::from_le_bytes([low, high]);
     }
 
+    #[inline(always)]
     pub(super) fn rts(&mut self, bus: &mut impl Bus) {
         self.dummy_read(bus, self.regs.pc);
         self.dummy_read(bus, V::STACK_PAGE | self.regs.sp as u16);
@@ -94,6 +98,7 @@ impl<V: Variant> Cpu<V> {
         self.regs.pc = self.regs.pc.wrapping_add(1);
     }
 
+    #[inline(always)]
     pub(super) fn rti(&mut self, bus: &mut impl Bus) {
         self.dummy_read(bus, self.regs.pc);
         self.dummy_read(bus, V::STACK_PAGE | self.regs.sp as u16);
@@ -104,6 +109,7 @@ impl<V: Variant> Cpu<V> {
         self.regs.pc = u16::from_le_bytes([low, high]);
     }
 
+    #[inline(always)]
     pub(super) fn stack_op(&mut self, bus: &mut impl Bus, mnemonic: Mnemonic) {
         self.dummy_read(bus, self.regs.pc);
         match mnemonic {
@@ -227,6 +233,7 @@ impl<V: Variant> Cpu<V> {
     // ---- 65C02 additions --------------------------------------------------
 
     /// `BBR n` / `BBS n`: branch if bit `n` of a zero-page byte is clear / set.
+    #[inline(always)]
     pub(super) fn branch_on_bit(&mut self, bus: &mut impl Bus, bit: u8, branch_if_set: bool) {
         let addr = self.fetch(bus) as u16;
         let value = self.read(bus, addr);
@@ -250,6 +257,7 @@ impl<V: Variant> Cpu<V> {
     }
 
     /// `RMB n` / `SMB n`: clear / set bit `n` of a zero-page byte.
+    #[inline(always)]
     pub(super) fn modify_bit(&mut self, bus: &mut impl Bus, bit: u8, set: bool) {
         let addr = self.fetch(bus) as u16;
         let value = self.read(bus, addr);

@@ -14,6 +14,7 @@ impl<V: Variant> Cpu<V> {
 
     /// Implied and accumulator instructions: 2 cycles, the second being a
     /// throwaway read of the byte after the opcode.
+    #[inline(always)]
     pub(super) fn register_op(&mut self, bus: &mut impl Bus, mnemonic: Mnemonic) {
         use Mnemonic::*;
         self.dummy_read_last(bus, self.regs.pc);
@@ -83,6 +84,7 @@ impl<V: Variant> Cpu<V> {
 
     // ---- Instructions with a memory operand -------------------------------
 
+    #[inline(always)]
     pub(super) fn memory_op(&mut self, bus: &mut impl Bus, mnemonic: Mnemonic, mode: Mode) {
         let access = mnemonic.access();
         // On the 65C02 `INC abs,X` and `DEC abs,X` always spend the extra
@@ -142,6 +144,7 @@ impl<V: Variant> Cpu<V> {
     }
 
     /// Instructions that consume a byte read from memory.
+    #[inline(always)]
     pub(super) fn apply_read(&mut self, mnemonic: Mnemonic, value: u8) {
         use Mnemonic::*;
         match mnemonic {
@@ -207,6 +210,7 @@ impl<V: Variant> Cpu<V> {
     }
 
     /// Stores. A few undocumented ones AND the value with "high byte + 1".
+    #[inline(always)]
     fn store(&mut self, bus: &mut impl Bus, mnemonic: Mnemonic, operand: Operand) {
         use Mnemonic::*;
         let r = &self.regs;
@@ -237,6 +241,7 @@ impl<V: Variant> Cpu<V> {
 
     /// The "modify" step of read-modify-write instructions. The undocumented
     /// ones are a shift/inc/dec followed by an ALU operation on A.
+    #[inline(always)]
     pub(super) fn modify(&mut self, mnemonic: Mnemonic, value: u8) -> u8 {
         use Mnemonic::*;
         match mnemonic {
@@ -287,17 +292,20 @@ impl<V: Variant> Cpu<V> {
 
     // ---- Building blocks ---------------------------------------------------
 
+    #[inline(always)]
     pub(super) fn load_a(&mut self, value: u8) {
         self.regs.a = value;
         self.regs.set_zero_negative(value);
     }
 
+    #[inline(always)]
     fn increment(&mut self, value: u8) -> u8 {
         let result = value.wrapping_add(1);
         self.regs.set_zero_negative(result);
         result
     }
 
+    #[inline(always)]
     fn decrement(&mut self, value: u8) -> u8 {
         let result = value.wrapping_sub(1);
         self.regs.set_zero_negative(result);
@@ -305,6 +313,7 @@ impl<V: Variant> Cpu<V> {
     }
 
     /// ASL, LSR, ROL, ROR: the bit shifted out goes to Carry.
+    #[inline(always)]
     fn shift(&mut self, mnemonic: Mnemonic, value: u8) -> u8 {
         let carry_in = self.regs.flag(flags::CARRY) as u8;
         let (result, carry_out) = match mnemonic {
@@ -322,6 +331,7 @@ impl<V: Variant> Cpu<V> {
     }
 
     /// CMP/CPX/CPY: a subtraction that only sets flags.
+    #[inline(always)]
     fn compare(&mut self, register: u8, value: u8) {
         self.regs.set_flag(flags::CARRY, register >= value);
         self.regs.set_zero_negative(register.wrapping_sub(value));

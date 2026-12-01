@@ -33,6 +33,7 @@ mod addressing;
 pub mod bus;
 mod control;
 pub mod disasm;
+mod dispatch;
 mod huc6280;
 mod instructions;
 pub mod model;
@@ -284,12 +285,11 @@ impl<V: Variant> Cpu<V> {
             return self.huc_instruction(bus);
         }
         let opcode = self.fetch_opcode(bus);
-        let (mnemonic, mode) = V::decode(opcode);
         // CLI, SEI and PLP change I after the poll, so the poll saw the old value.
-        let changes_i_late = matches!(mnemonic, Mnemonic::CLI | Mnemonic::SEI | Mnemonic::PLP);
+        let changes_i_late = matches!(opcode, 0x58 | 0x78 | 0x28);
         let irq_disable_before = changes_i_late && self.regs.flag(flags::IRQ_DISABLE);
 
-        self.execute(bus, mnemonic, mode);
+        V::execute_opcode(self, bus, opcode);
 
         self.irq_disable_at_poll = if changes_i_late {
             irq_disable_before
@@ -298,6 +298,7 @@ impl<V: Variant> Cpu<V> {
         };
     }
 
+    #[inline(always)]
     fn execute(&mut self, bus: &mut impl Bus, mnemonic: Mnemonic, mode: Mode) {
         use Mnemonic::*;
         match mnemonic {

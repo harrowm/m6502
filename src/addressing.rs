@@ -26,6 +26,7 @@ impl Operand {
 impl<V: Variant> Cpu<V> {
     /// Fetch the operand bytes for `mode` and return the effective address,
     /// making every bus access the real chip makes on the way.
+    #[inline(always)]
     pub(super) fn operand(&mut self, bus: &mut impl Bus, mode: Mode, access: Access) -> Operand {
         match mode {
             Mode::Immediate => {

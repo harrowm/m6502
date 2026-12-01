@@ -73,6 +73,13 @@ pub trait Variant: sealed::Sealed + Copy + Debug + Default + 'static {
     fn decode(opcode: u8) -> (Mnemonic, Mode) {
         OPCODES[opcode as usize]
     }
+
+    /// Run the instruction for an opcode that has been fetched, using this
+    /// chip's table (the generated `dispatch.rs`).
+    #[doc(hidden)]
+    fn execute_opcode(cpu: &mut crate::Cpu<Self>, bus: &mut impl crate::Bus, opcode: u8) {
+        cpu.execute_nmos(bus, opcode);
+    }
 }
 
 /// The NMOS MOS 6502 and its pin and speed variants (6502A, 6502B, 6512,
@@ -173,6 +180,10 @@ impl Variant for Huc6280 {
     fn decode(opcode: u8) -> (Mnemonic, Mode) {
         ROCKWELL_OPCODES[opcode as usize]
     }
+
+    fn execute_opcode(cpu: &mut crate::Cpu<Self>, bus: &mut impl crate::Bus, opcode: u8) {
+        cpu.execute_rockwell(bus, opcode);
+    }
 }
 
 impl Variant for Mos6510 {
@@ -191,6 +202,10 @@ impl Variant for Wdc65C02 {
     fn decode(opcode: u8) -> (Mnemonic, Mode) {
         WDC_OPCODES[opcode as usize]
     }
+
+    fn execute_opcode(cpu: &mut crate::Cpu<Self>, bus: &mut impl crate::Bus, opcode: u8) {
+        cpu.execute_wdc(bus, opcode);
+    }
 }
 
 impl Variant for Rockwell65C02 {
@@ -200,6 +215,10 @@ impl Variant for Rockwell65C02 {
 
     fn decode(opcode: u8) -> (Mnemonic, Mode) {
         ROCKWELL_OPCODES[opcode as usize]
+    }
+
+    fn execute_opcode(cpu: &mut crate::Cpu<Self>, bus: &mut impl crate::Bus, opcode: u8) {
+        cpu.execute_rockwell(bus, opcode);
     }
 }
 
@@ -211,6 +230,10 @@ impl Variant for Synertek65C02 {
     fn decode(opcode: u8) -> (Mnemonic, Mode) {
         SYNERTEK_OPCODES[opcode as usize]
     }
+
+    fn execute_opcode(cpu: &mut crate::Cpu<Self>, bus: &mut impl crate::Bus, opcode: u8) {
+        cpu.execute_synertek(bus, opcode);
+    }
 }
 
 impl Variant for Mos65SC02 {
@@ -220,5 +243,9 @@ impl Variant for Mos65SC02 {
 
     fn decode(opcode: u8) -> (Mnemonic, Mode) {
         SYNERTEK_OPCODES[opcode as usize]
+    }
+
+    fn execute_opcode(cpu: &mut crate::Cpu<Self>, bus: &mut impl crate::Bus, opcode: u8) {
+        cpu.execute_synertek(bus, opcode);
     }
 }

@@ -29,6 +29,9 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
+      # src/dispatch.rs is generated: it must match the generator's output.
+      - name: Generated dispatch is up to date
+        run: cargo run --quiet --example gen_dispatch | diff - src/dispatch.rs
       - run: cargo clippy --all-targets --all-features -- -D warnings
       # For embedded and WASM use: it must build without std on a target with none.
       - run: rustup target add thumbv7em-none-eabi

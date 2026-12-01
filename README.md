@@ -410,6 +410,12 @@ Implementing a real bus for a memory mapped computer will reduce this figure.  T
 Atom emulator [atom-rs](https://github.com/harrowm/atom-rs) that uses this repo runs at about 200MHz.
 
 
+Since 0.4.1 each chip decodes opcodes through a generated 256-arm `match`
+(`src/dispatch.rs`, written by `examples/gen_dispatch.rs`) in place of a table
+lookup and run-time matches. That made the benchmark 1.3 to 1.6 times faster
+(1.6 times on a bus with real IRQ and NMI lines); behaviour and timing are
+unchanged.
+
 ## Testing
 
 ### The suites
