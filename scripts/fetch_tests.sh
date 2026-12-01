@@ -76,6 +76,17 @@ fi
 mkdir -p testdata/mre_interrupt
 curl -fsSL -o testdata/mre_interrupt/6502_interrupt_test.bin \
     https://raw.githubusercontent.com/mre/mos6502/master/tests/assets/6502_interrupt_test.bin
+# The ca65 source and linker config, to build the 65C02 form (D_clear = 1).
+for f in 6502_interrupt_test.s linker.cfg; do
+    curl -fsSL -o testdata/mre_interrupt/$f \
+        https://raw.githubusercontent.com/mre/mos6502/master/tests/assets/$f
+done
+if command -v ca65 >/dev/null && command -v ld65 >/dev/null; then
+    (cd testdata/mre_interrupt &&
+        sed 's/^D_clear     = 0/D_clear     = 1/' 6502_interrupt_test.s > 65C02_interrupt_test.s &&
+        ca65 -o 65C02_interrupt_test.o 65C02_interrupt_test.s &&
+        ld65 -C linker.cfg 65C02_interrupt_test.o -o 65C02_interrupt_test.bin)
+fi
 
 # NES test ROMs: only the two we run. No licence is stated for them, so they are
 # fetched, never committed.

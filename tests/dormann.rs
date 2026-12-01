@@ -170,12 +170,12 @@ impl Bus for InterruptTestBus {
 /// This uses a prebuilt image from the mre/mos6502 project, a ca65 port of
 /// Dormann's source. Its one change is that the "concurrent BRK and NMI" check
 /// is switched off (the original is known to depend on real-chip timing).
-#[test]
-fn interrupt_test() {
+fn interrupt<V: Variant>(binary: &str, success: u16) {
     let image = Path::new(concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/testdata/mre_interrupt/6502_interrupt_test.bin"
-    ));
+        "/testdata/mre_interrupt"
+    ))
+    .join(binary);
     if !image.exists() {
         common::skipped(format!(
             "{image:?} not found. Run scripts/fetch_tests.sh first."
@@ -183,21 +183,37 @@ fn interrupt_test() {
         return;
     }
     const START: u16 = 0x0400;
-    const SUCCESS: u16 = 0x06E8;
 
     let mut bus = InterruptTestBus {
         memory: Box::new([0; 0x10000]),
         feedback: 0,
         nmi_edge_seen: false,
     };
-    load_image(&mut bus.memory[..], image);
+    load_image(&mut bus.memory[..], &image);
     // The test's uninitialised data (zero page $0A-$0F, $0200-$0203) must start at zero.
     bus.memory[0x0A..=0x0F].fill(0);
     bus.memory[0x0200..=0x0203].fill(0);
 
-    let (trap, cycles) = run_until_trap::<Nmos>(&mut bus, START);
-    assert_eq!(trap, SUCCESS, "stuck at {trap:#06x}");
+    let (trap, cycles) = run_until_trap::<V>(&mut bus, START);
+    assert_eq!(trap, success, "stuck at {trap:#06x}");
     eprintln!("interrupt test passed after {cycles} cycles");
+}
+
+#[test]
+fn interrupt_test() {
+    interrupt::<Nmos>("6502_interrupt_test.bin", 0x06E8);
+}
+
+/// The same test built for the 65C02 (`D_clear = 1`: interrupts clear the D
+/// flag), by `scripts/fetch_tests.sh`. The success trap moves, and the build
+/// also tests `WAI` and `STP` by hand, which we do not reach.
+#[test]
+fn interrupt_test_65c02() {
+    let binary = "65C02_interrupt_test.bin";
+    interrupt::<Wdc65C02>(binary, 0x070C);
+    interrupt::<Rockwell65C02>(binary, 0x070C);
+    interrupt::<Synertek65C02>(binary, 0x070C);
+    interrupt::<Mos65SC02>(binary, 0x070C);
 }
 
 /// Klaus Dormann's 65C02 extended opcodes test: every instruction the 65C02
