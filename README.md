@@ -404,17 +404,12 @@ cargo run --release --example bench
 
 runs 200 million emulated cycles of a mixed program (most addressing modes, a
 taken branch, a call and return, a read-modify-write) on each chip and reports
-the best of three runs. On an Apple M4 it manages about 1,140 to 1,390 million
-cycles a second depending on model.  Note however, this is on a plain RAM model.  
+the best of three runs. On an Apple M4 it manages about 1,000 to 1,120 million
+cycles a second depending on model, and about 890 to 930 million with `--lines`, which
+gives the bus real IRQ and NMI lines. Note however, this is on a plain RAM model.
 Implementing a real bus for a memory mapped computer will reduce this figure.  The Acorn 
 Atom emulator [atom-rs](https://github.com/harrowm/atom-rs) that uses this repo runs at about 200MHz.
 
-
-Since 0.4.1 each chip decodes opcodes through a generated 256-arm `match`
-(`src/dispatch.rs`, written by `examples/gen_dispatch.rs`) in place of a table
-lookup and run-time matches. That made the benchmark 1.3 to 1.6 times faster
-(1.6 times on a bus with real IRQ and NMI lines); behaviour and timing are
-unchanged.
 
 ## Testing
 
