@@ -311,6 +311,8 @@ impl<V: Variant> Cpu<V> {
             Mnemonic::ASL => (value << 1, value & 0x80),
             Mnemonic::LSR => (value >> 1, value & 0x01),
             Mnemonic::ROL => ((value << 1) | carry_in, value & 0x80),
+            // The first 6502s had no ROR: it shifted left, and left C alone.
+            Mnemonic::ROR if V::ROR_BUG => (value << 1, carry_in),
             Mnemonic::ROR => ((value >> 1) | (carry_in << 7), value & 0x01),
             _ => unreachable!("{mnemonic:?} is not a shift"),
         };

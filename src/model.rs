@@ -9,7 +9,7 @@ use core::fmt;
 
 use crate::registers::Registers;
 use crate::variant::{
-    Mos65SC02, Mos6510, Nmos, Ricoh2A03, Rockwell65C02, Synertek65C02, Variant, Wdc65C02,
+    Mos65SC02, Mos6510, Nmos, NmosRevA, Ricoh2A03, Rockwell65C02, Synertek65C02, Variant, Wdc65C02,
 };
 use crate::{Bus, Cpu};
 
@@ -19,7 +19,8 @@ use crate::{Bus, Cpu};
 pub enum Model {
     /// The NMOS MOS 6502 and its pin and speed variants. Implemented.
     Nmos6502,
-    /// The earliest 6502s (1975), in which `ROR` did not work.
+    /// The earliest 6502s (before about mid-1976), in which `ROR` did not work.
+    /// Implemented.
     Nmos6502RevA,
     /// The MOS 6510 of the Commodore 64. Implemented.
     Mos6510,
@@ -74,10 +75,7 @@ impl Model {
 
     /// Can [`AnyCpu::new`] make this chip?
     pub fn is_implemented(self) -> bool {
-        !matches!(
-            self,
-            Model::Nmos6502RevA | Model::Hudson6280 | Model::Wdc65C816
-        )
+        !matches!(self, Model::Hudson6280 | Model::Wdc65C816)
     }
 }
 
@@ -103,8 +101,10 @@ impl core::error::Error for NotImplemented {}
 /// [`Cpu`], with one extra branch per call. A program that knows its chip
 /// when it is compiled should use `Cpu<V>` directly.
 #[derive(Clone, Debug)]
+#[non_exhaustive]
 pub enum AnyCpu {
     Nmos(Cpu<Nmos>),
+    NmosRevA(Cpu<NmosRevA>),
     Mos6510(Cpu<Mos6510>),
     Ricoh2A03(Cpu<Ricoh2A03>),
     Wdc65C02(Cpu<Wdc65C02>),
@@ -118,6 +118,7 @@ macro_rules! each {
     ($self:expr, $cpu:ident => $body:expr) => {
         match $self {
             AnyCpu::Nmos($cpu) => $body,
+            AnyCpu::NmosRevA($cpu) => $body,
             AnyCpu::Mos6510($cpu) => $body,
             AnyCpu::Ricoh2A03($cpu) => $body,
             AnyCpu::Wdc65C02($cpu) => $body,
@@ -146,6 +147,7 @@ impl AnyCpu {
     pub fn try_new(model: Model) -> Result<Self, NotImplemented> {
         match model {
             Model::Nmos6502 => Ok(AnyCpu::Nmos(Cpu::default())),
+            Model::Nmos6502RevA => Ok(AnyCpu::NmosRevA(Cpu::default())),
             Model::Mos6510 => Ok(AnyCpu::Mos6510(Cpu::default())),
             Model::Ricoh2A03 => Ok(AnyCpu::Ricoh2A03(Cpu::default())),
             Model::Wdc65C02 => Ok(AnyCpu::Wdc65C02(Cpu::default())),
@@ -193,6 +195,7 @@ impl AnyCpu {
 // The catalogue and the constructors must agree.
 const _: () = {
     assert!(matches!(Nmos::MODEL, Model::Nmos6502));
+    assert!(matches!(NmosRevA::MODEL, Model::Nmos6502RevA));
     assert!(matches!(Mos6510::MODEL, Model::Mos6510));
     assert!(matches!(Ricoh2A03::MODEL, Model::Ricoh2A03));
     assert!(matches!(Wdc65C02::MODEL, Model::Wdc65C02));

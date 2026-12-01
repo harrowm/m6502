@@ -184,6 +184,7 @@ The chips so far:
 | Type | Chip | Where | What differs |
 |---|---|---|---|
 | `Nmos` | MOS 6502 (and 6502A/B, 6512, 6503, 6507) | Atom, Electron, BBC B, Apple II, PET, Atari | the reference |
+| `NmosRevA` | the earliest MOS 6502 (before about mid-1976) | the first KIM-1s and Apple Is | `ROR` does not work: it shifts left and leaves the carry alone (measured for `ROR A` only; the memory forms are assumed to match) |
 | `Mos6510` | MOS 6510 | Commodore 64 | same core; its I/O port at `$00`/`$01` is for your `Bus` |
 | `Ricoh2A03` | Ricoh 2A03 / 2A07 | NES, Famicom | `ADC` and `SBC` are always binary |
 | `Wdc65C02` | WDC 65C02 (W65C02S) | the BBC Master family, Apple IIc and enhanced IIe, many later machines | the CMOS instruction set (`BRA`, `STZ`, `PHX`, `TSB`, `RMB`, `BBR`, `WAI`, `STP`...), valid decimal flags, fixed `JMP (a)`, `D` cleared by interrupts, no NMI hijack of `BRK` |
@@ -194,7 +195,7 @@ The chips so far:
 ### Picking the chip at run time
 
 `Model` lists every 6502-family chip, including ones that are not implemented
-yet (the earliest 6502, the HuC6280 and the 65C816). `AnyCpu` builds one from a
+yet (the HuC6280 and the 65C816). `AnyCpu` builds one from a
 `Model`. It **panics** for a chip that is not implemented, so a missing chip
 can never quietly run as the wrong one; `try_new` returns an error instead.
 
@@ -344,6 +345,7 @@ Each chip is run against established, independent test suites:
 | blargg's NES CPU tests ([instr_test-v5, instr_misc, instr_timing, cpu_timing_test6, branch_timing_tests, cpu_dummy_reads, cpu_dummy_writes, cpu_exec_space, cpu_reset, cpu_interrupts_v2](https://github.com/christopherpow/nes-test-roms)) | every official and unofficial instruction over many combinations of registers, flags and operands, instruction and branch timing, dummy reads and writes, execution from I/O space, state after reset, and interrupt timing (CLI latency, NMI during BRK, IRQ around OAM DMA, branch delays). All five interrupt ROMs pass, with the test model's APU and PPU timing calibrated to them. They run on a small NES model (PPU vblank and NMI, APU frame counter, OAM DMA) built for the tests | 2A03 |
 | [Tom Seddon's 6502 tests](https://github.com/tom-seddon/6502-tests) | the undocumented NMOS opcodes (`anc`, `arr`, `asr`, `dcp`, `isb`, `lax`, `rla`, `rra`, `sax`, `slo`, `sre`, `usbc`...) and decimal-mode `ADC`/`SBC` with invalid BCD operands, compared with a simulation from documented instructions; 1.9 billion cycles on the NMOS chip; and decimal `ADC`/`SBC` on the 65C02 | NMOS 6502, all 65C02s |
 | [perfect6502](https://github.com/mist64/perfect6502), a simulation of the original 6502's transistors (the visual6502 netlist) | thousands of random programs, run with IRQ and NMI raised and dropped at random cycles, comparing the address, data and direction of every cycle. This is what checks when an interrupt is taken, `BRK` hijacking, and the delays after `CLI` and branches. Opcodes that jam the chip or that the simulation and the SingleStepTests disagree on (`ANC`, `ALR`, `ARR`, `LAS`...) are left out | NMOS 6502 |
+| Michael Steil's [measurement of the early 6502's `ROR`](https://www.pagetable.com/?p=406), plus the SingleStepTests for every other opcode | `ROR A` shifts left with the carry unchanged (every input value, both carries, and the flags as the chip's PHP/PLA output recorded them). Every opcode but the rotate-right ones passes the NMOS data | the earliest 6502 |
 | The [WDC W65C02S datasheet](https://www.westerndesigncenter.com/wdc/documentation/w65c02s.pdf) | the opcode matrix (all 212 defined opcodes, and that every other opcode is a NOP), and the instruction times of Table 4-1 and Table 7-1 | WDC |
 
 Some behaviour no suite reaches, so the crate's own tests (in `tests/`) cover it:

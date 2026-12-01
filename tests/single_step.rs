@@ -18,7 +18,8 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use m6502::{
-    Bus, Cpu, Mos65SC02, Mos6510, Nmos, Ricoh2A03, Rockwell65C02, Synertek65C02, Variant, Wdc65C02,
+    Bus, Cpu, Mos65SC02, Mos6510, Nmos, NmosRevA, Ricoh2A03, Rockwell65C02, Synertek65C02, Variant,
+    Wdc65C02,
 };
 use serde::Deserialize;
 
@@ -165,6 +166,11 @@ fn run_opcode<V: Variant>(dir: &str, opcode: u8) -> (usize, Option<String>) {
 
 /// Run every opcode's file in `dir` against the chip `V`.
 fn run_suite<V: Variant>(dir: &str) {
+    run_suite_except::<V>(dir, &[]);
+}
+
+/// The same, leaving out the opcodes in `skip`.
+fn run_suite_except<V: Variant>(dir: &str, skip: &[u8]) {
     if !Path::new(dir).exists() {
         common::skipped(format!(
             "{dir} not found. Run scripts/fetch_tests.sh first."
@@ -174,7 +180,7 @@ fn run_suite<V: Variant>(dir: &str) {
 
     let opcodes: Vec<u8> = match std::env::var("OPCODE") {
         Ok(hex) => vec![u8::from_str_radix(&hex, 16).expect("OPCODE must be hex, e.g. a9")],
-        Err(_) => (0..=255).collect(),
+        Err(_) => (0..=255).filter(|op| !skip.contains(op)).collect(),
     };
 
     // One thread per CPU core, each taking the next unclaimed opcode.
@@ -226,6 +232,18 @@ fn run_suite<V: Variant>(dir: &str) {
 #[test]
 fn single_step_tests() {
     run_suite::<Nmos>(NMOS_DIR);
+}
+
+/// The earliest 6502, with no working `ROR`, is the plain NMOS 6502 in every
+/// other way, so it must pass the NMOS data for every opcode that does not
+/// rotate right: not `ROR` ($66 $6A $6E $76 $7E), nor `RRA`, which has a `ROR`
+/// inside it ($63 $67 $6F $73 $77 $7B $7F). `tests/rev_a.rs` covers those.
+#[test]
+fn single_step_tests_nmos_rev_a() {
+    const ROTATE_RIGHT: [u8; 12] = [
+        0x66, 0x6A, 0x6E, 0x76, 0x7E, 0x63, 0x67, 0x6F, 0x73, 0x77, 0x7B, 0x7F,
+    ];
+    run_suite_except::<NmosRevA>(NMOS_DIR, &ROTATE_RIGHT);
 }
 
 /// The 6510 of the Commodore 64 has the 6502's core.

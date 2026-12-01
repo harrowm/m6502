@@ -6,8 +6,8 @@
 //! nothing when the program runs. To pick the chip at run time, use
 //! [`AnyCpu`](crate::AnyCpu).
 //!
-//! The variants here are marker types with no data: [`Nmos`], [`Mos6510`] and
-//! [`Ricoh2A03`]. The trait is sealed: it names the core's internal opcode
+//! The variants here are marker types with no data: [`Nmos`], [`NmosRevA`], [`Mos6510`]
+//! and [`Ricoh2A03`]. The trait is sealed: it names the core's internal opcode
 //! types, so it can grow (for the 65C02 family) without breaking anyone.
 
 use core::fmt::Debug;
@@ -41,6 +41,11 @@ pub trait Variant: sealed::Sealed + Copy + Debug + Default + 'static {
     #[doc(hidden)]
     const ADC_IMMEDIATE_DECIMAL_READ: u16 = 0x007F;
 
+    /// Is this the earliest 6502, whose `ROR` shifts left, shifts in a zero and
+    /// leaves the carry alone?
+    #[doc(hidden)]
+    const ROR_BUG: bool = false;
+
     /// The instruction and addressing mode for an opcode byte.
     #[doc(hidden)]
     fn decode(opcode: u8) -> (Mnemonic, Mode) {
@@ -54,6 +59,16 @@ pub trait Variant: sealed::Sealed + Copy + Debug + Default + 'static {
 /// computers. Includes the undocumented opcodes.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Nmos;
+
+/// The earliest NMOS 6502s (made until about the middle of 1976, in the first
+/// KIM-1s and Apple Is), which had no working `ROR`: the opcodes did an `ASL`
+/// that leaves the carry flag alone. Everything else is the plain 6502.
+///
+/// Only `ROR A` has been measured on a real chip (see
+/// <https://www.pagetable.com/?p=406>); the memory forms, and the `ROR` inside
+/// the undocumented `RRA`, are assumed to do the same.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct NmosRevA;
 
 /// The MOS 6510 of the Commodore 64 (and the 8500, 7501 and 8501 of its
 /// relatives). The CPU core is the NMOS 6502's. What the 6510 adds is a small
@@ -89,6 +104,7 @@ pub struct Synertek65C02;
 pub struct Mos65SC02;
 
 impl sealed::Sealed for Nmos {}
+impl sealed::Sealed for NmosRevA {}
 impl sealed::Sealed for Mos6510 {}
 impl sealed::Sealed for Ricoh2A03 {}
 impl sealed::Sealed for Wdc65C02 {}
@@ -98,6 +114,11 @@ impl sealed::Sealed for Mos65SC02 {}
 
 impl Variant for Nmos {
     const MODEL: Model = Model::Nmos6502;
+}
+
+impl Variant for NmosRevA {
+    const MODEL: Model = Model::Nmos6502RevA;
+    const ROR_BUG: bool = true;
 }
 
 impl Variant for Mos6510 {

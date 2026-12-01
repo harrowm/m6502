@@ -43,7 +43,7 @@ pub use bus::{Bus, RamBus};
 pub use model::{AnyCpu, Model, NotImplemented};
 pub use registers::{Registers, flags};
 pub use variant::{
-    Mos65SC02, Mos6510, Nmos, Ricoh2A03, Rockwell65C02, Synertek65C02, Variant, Wdc65C02,
+    Mos65SC02, Mos6510, Nmos, NmosRevA, Ricoh2A03, Rockwell65C02, Synertek65C02, Variant, Wdc65C02,
 };
 
 use opcodes::{Mnemonic, Mode};

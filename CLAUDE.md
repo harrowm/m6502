@@ -2,14 +2,14 @@
 
 Cycle-accurate 6502-family CPU core in Rust, `no_std` (+alloc), no `unsafe`, optional `serde`.
 Licence MIT OR Apache-2.0 (MIT is the one GPL-2.0-only users such as atom-rs rely on).
-GitHub: harrowm/m6502. crates.io: `m6502` (0.2.1 published). Used by `~/atom-rs`; intended for
+GitHub: harrowm/m6502. crates.io: `m6502` (0.3.0 published). Used by `~/atom-rs`; intended for
 a future Acorn Electron emulator and a BBC emulator.
 
 ## Design
 
-- `Cpu<V: Variant = Nmos>`; sealed `Variant` marker types: Nmos, Mos6510, Ricoh2A03,
-  Wdc65C02, Rockwell65C02, Synertek65C02, Mos65SC02. `Model` enum + `AnyCpu` for run-time
-  choice (`new` panics / `try_new` returns Err for unimplemented: Nmos6502RevA, Hudson6280,
+- `Cpu<V: Variant = Nmos>`; sealed `Variant` marker types: Nmos, NmosRevA, Mos6510,
+  Ricoh2A03, Wdc65C02, Rockwell65C02, Synertek65C02, Mos65SC02. `Model` enum + `AnyCpu` for run-time
+  choice (`new` panics / `try_new` returns Err for unimplemented: Hudson6280,
   Wdc65C816).
 - `Bus` trait: each `read`/`write` is exactly one clock cycle (so the machine ticks inside it).
   Optional pins with do-nothing defaults: `read_opcode` (SYNC), `rdy`/`stalled` (RDY), `take_so_edge` (SO),
