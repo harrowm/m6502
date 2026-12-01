@@ -128,8 +128,10 @@ fn rti_after_brk_returns_past_the_signature_byte_and_restores_the_flags() {
 fn an_irq_is_taken_between_instructions_with_b_clear_and_the_return_address_exact() {
     let mut bus = ScriptedBus::new(&[0xEA, 0xEA]);
     let mut cpu = cpu();
-    cpu.step(&mut bus); // NOP
+    // The chip decides from the line as it was before an instruction's last
+    // cycle, so the IRQ has to be there while the NOP runs.
     bus.irq = true;
+    cpu.step(&mut bus); // NOP
     let cycles = cpu.step(&mut bus);
     assert_eq!(cycles, 7, "an interrupt entry is seven cycles");
     assert!(cpu.took_interrupt());
@@ -192,8 +194,8 @@ fn sei_does_not_stop_an_irq_that_is_already_pending() {
 fn a_still_asserted_irq_is_taken_again_at_once_after_rti_restores_i_clear() {
     let mut bus = ScriptedBus::new(&[0xEA, 0xEA]);
     let mut cpu = cpu();
-    cpu.step(&mut bus); // a NOP first: a new CPU does not poll for interrupts yet
     bus.irq = true;
+    cpu.step(&mut bus); // a NOP first: a new CPU does not poll for interrupts yet
     cpu.step(&mut bus); // IRQ entry
     cpu.step(&mut bus); // RTI: the handler never cleared the source
     assert_eq!(cpu.regs.pc, START + 1, "back where it was interrupted");
@@ -211,26 +213,28 @@ fn an_nmi_is_taken_even_with_i_set_pushes_b_clear_and_is_edge_triggered() {
     let mut bus = ScriptedBus::new(&[0xEA, 0xEA, 0xEA]);
     let mut cpu = cpu();
     cpu.regs.p |= flags::IRQ_DISABLE;
-    bus.nmi_edges.push_back(0);
+    bus.nmi_edges.push_back(0); // during the first NOP
+    cpu.step(&mut bus); // NOP
     let cycles = cpu.step(&mut bus);
     assert_eq!(cycles, 7);
     assert!(cpu.took_interrupt());
     assert_eq!(cpu.regs.pc, NMI_HANDLER);
     let (status, ret) = pushed(&cpu, &bus, 3);
-    assert_eq!(ret, START);
+    assert_eq!(ret, START + 1);
     assert_eq!(status & flags::BREAK, 0);
     cpu.step(&mut bus); // RTI
     cpu.step(&mut bus); // the NOP: the one edge is used up, so no second NMI
-    assert_eq!(cpu.regs.pc, START + 1);
+    assert_eq!(cpu.regs.pc, START + 2);
     assert!(!cpu.took_interrupt());
 }
 
 #[test]
 fn nmi_wins_when_an_irq_is_also_waiting() {
-    let mut bus = ScriptedBus::new(&[0xEA]);
+    let mut bus = ScriptedBus::new(&[0xEA, 0xEA]);
     let mut cpu = cpu();
     bus.irq = true;
     bus.nmi_edges.push_back(0);
+    cpu.step(&mut bus); // NOP, with both waiting
     cpu.step(&mut bus);
     assert_eq!(cpu.regs.pc, NMI_HANDLER, "NMI has priority");
     cpu.step(&mut bus); // RTI
@@ -267,8 +271,8 @@ fn an_nmi_during_brk_hijacks_the_vector_but_the_pushed_status_still_has_b_set() 
 fn an_nmi_during_an_irq_entry_hijacks_it_with_b_clear() {
     let mut bus = ScriptedBus::new(&[0xEA, 0xEA]);
     let mut cpu = cpu();
-    cpu.step(&mut bus); // a NOP first: a new CPU does not poll for interrupts yet
     bus.irq = true;
+    cpu.step(&mut bus); // a NOP first: a new CPU does not poll for interrupts yet
     bus.nmi_edges.push_back(bus.cycle + 3); // part way through the seven cycles of the IRQ entry
     cpu.step(&mut bus);
     assert!(cpu.took_interrupt());
@@ -289,23 +293,32 @@ fn an_nmi_that_arrives_after_the_vector_has_been_chosen_waits_for_the_next_step(
     bus.nmi_edges.push_back(6); // during the vector fetch, too late to hijack
     cpu.step(&mut bus);
     assert_eq!(cpu.regs.pc, IRQ_HANDLER, "the BRK went to its own vector");
-    cpu.step(&mut bus); // so the NMI is taken at the next step
+    // The first instruction of the handler runs before the NMI is taken: an
+    // interrupt entry does not poll.
+    cpu.step(&mut bus); // the handler's RTI
+    assert!(!cpu.took_interrupt());
+    assert_eq!(cpu.regs.pc, START + 2);
+    cpu.step(&mut bus); // and now the NMI
     assert!(cpu.took_interrupt());
     assert_eq!(cpu.regs.pc, NMI_HANDLER);
 }
 
 #[test]
 fn a_second_nmi_during_an_nmi_entry_is_not_a_hijack_and_is_taken_straight_after() {
-    let mut bus = ScriptedBus::new(&[0xEA]);
+    let mut bus = ScriptedBus::new(&[0xEA, 0xEA]);
     let mut cpu = cpu();
     bus.nmi_edges.push_back(0);
     bus.nmi_edges.push_back(3);
+    cpu.step(&mut bus); // NOP
     cpu.step(&mut bus); // first NMI entry; the second edge arrives during it
     assert_eq!(cpu.regs.pc, NMI_HANDLER);
     assert_eq!(0xFF - cpu.regs.sp, 3);
-    cpu.step(&mut bus); // and now the second NMI is taken, before the handler's first instruction
+    cpu.step(&mut bus); // the handler's first instruction (RTI) runs first
+    assert!(!cpu.took_interrupt());
+    assert_eq!(cpu.regs.sp, 0xFF);
+    cpu.step(&mut bus); // and now the second NMI is taken
     assert!(cpu.took_interrupt());
-    assert_eq!(0xFF - cpu.regs.sp, 6, "two nested entries on the stack");
+    assert_eq!(0xFF - cpu.regs.sp, 3);
 }
 
 // ---- JAM and the defaults --------------------------------------------------------

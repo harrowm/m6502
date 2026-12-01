@@ -24,6 +24,10 @@ impl<V: Variant> Cpu<V> {
             _ => unreachable!("{mnemonic:?} is not a branch"),
         };
         let offset = self.fetch(bus) as i8;
+        // The chip polls for interrupts before the operand fetch, and (for a
+        // taken branch) not again before the add-offset cycle. A page crossing
+        // adds a poll before the fix-up cycle.
+        let (nmi_early, irq_early) = (self.nmi_prev, self.irq_prev);
         if !taken {
             return;
         }
@@ -33,6 +37,11 @@ impl<V: Variant> Cpu<V> {
         if (target ^ self.regs.pc) & 0xFF00 != 0 {
             // The high byte was wrong for that read; fixing it costs a cycle.
             self.dummy_read(bus, (self.regs.pc & 0xFF00) | (target & 0x00FF));
+            self.nmi_prev |= nmi_early;
+            self.irq_prev |= irq_early;
+        } else {
+            self.nmi_prev = nmi_early;
+            self.irq_prev = irq_early;
         }
         self.regs.pc = target;
     }
@@ -158,7 +167,8 @@ impl<V: Variant> Cpu<V> {
     /// IRQ is being entered "hijacks" it: the pushes are already done, but the
     /// NMI vector is used instead.
     fn jump_through_vector(&mut self, bus: &mut impl Bus, vector: u16, can_be_hijacked: bool) {
-        let vector = if can_be_hijacked && vector != NMI_VECTOR && bus.take_nmi_edge() {
+        let vector = if can_be_hijacked && vector != NMI_VECTOR && self.nmi_prev {
+            self.clear_nmi();
             NMI_VECTOR
         } else {
             vector
@@ -169,6 +179,7 @@ impl<V: Variant> Cpu<V> {
             self.regs.set_flag(flags::DECIMAL, false);
         }
         self.regs.pc = self.read_u16(bus, vector);
+        self.interrupt_entered();
     }
 
     /// The `JAM` (a.k.a. `KIL`/`HLT`) opcodes lock the CPU up. This is the bus

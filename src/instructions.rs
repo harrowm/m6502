@@ -4,10 +4,10 @@ use super::addressing::Operand;
 use super::opcodes::{Access, Mnemonic, Mode};
 use super::{Bus, Cpu, Variant, flags};
 
-/// Undocumented `XAA` and `LXA` OR this "magic" constant into A. The real
-/// value varies between chips and temperature; 0xEE is the one the
-/// SingleStepTests data was generated with.
-const MAGIC_CONSTANT: u8 = 0xEE;
+/// Undocumented `XAA` and `LXA` OR a "magic" constant into A. The real value
+/// varies between chips and temperature. This default, 0xEE, is the one the
+/// SingleStepTests data was generated with; see [`Cpu::set_magic`].
+pub(crate) const DEFAULT_MAGIC: u8 = 0xEE;
 
 impl<V: Variant> Cpu<V> {
     // ---- Instructions without a memory operand ----------------------------
@@ -180,9 +180,9 @@ impl<V: Variant> Cpu<V> {
                 self.regs.a = shifted;
             }
             ARR => self.and_then_rotate_right(value),
-            XAA => self.load_a((self.regs.a | MAGIC_CONSTANT) & self.regs.x & value),
+            XAA => self.load_a((self.regs.a | self.magic) & self.regs.x & value),
             LXA => {
-                let result = (self.regs.a | MAGIC_CONSTANT) & value;
+                let result = (self.regs.a | self.magic) & value;
                 self.regs.x = result;
                 self.load_a(result);
             }

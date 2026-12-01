@@ -66,6 +66,20 @@ pub struct Cpu<V: Variant = Nmos> {
     /// polls for interrupts before those instructions' last cycle, so they
     /// take effect one instruction late.
     irq_disable_at_poll: bool,
+    /// An NMI edge has been seen and not yet serviced.
+    #[cfg_attr(feature = "serde", serde(default))]
+    nmi_latch: bool,
+    /// What the NMI latch held after the second-to-last cycle. The chip decides
+    /// whether to take an interrupt from the lines as they were before the last
+    /// cycle of an instruction, so an interrupt raised during that last cycle
+    /// waits for the next instruction.
+    #[cfg_attr(feature = "serde", serde(default))]
+    nmi_prev: bool,
+    /// The IRQ line after the last and second-to-last cycles.
+    #[cfg_attr(feature = "serde", serde(default))]
+    irq_now: bool,
+    #[cfg_attr(feature = "serde", serde(default))]
+    irq_prev: bool,
     /// Set by the `JAM` opcodes, which lock up the processor until reset.
     jammed: bool,
     /// Was the last [`Cpu::step`] an interrupt being taken, rather than an
@@ -73,10 +87,18 @@ pub struct Cpu<V: Variant = Nmos> {
     /// Set by `WAI` (65C02): the chip is waiting for an interrupt.
     #[cfg_attr(feature = "serde", serde(default))]
     waiting: bool,
+    /// The "magic" constant of the unstable `XAA` and `LXA` opcodes.
+    #[cfg_attr(feature = "serde", serde(default = "default_magic"))]
+    magic: u8,
     #[cfg_attr(feature = "serde", serde(skip))]
     interrupt_taken: bool,
     #[cfg_attr(feature = "serde", serde(skip))]
     variant: PhantomData<V>,
+}
+
+#[cfg(feature = "serde")]
+fn default_magic() -> u8 {
+    instructions::DEFAULT_MAGIC
 }
 
 impl Cpu<Nmos> {
@@ -93,6 +115,15 @@ impl<V: Variant> Cpu<V> {
         V::MODEL
     }
 
+    /// Set the "magic" constant that the unstable undocumented opcodes `XAA`
+    /// (`$8B`) and `LXA` (`$AB`) OR into A before the AND. Real chips differ
+    /// from one another, and with temperature, so there is no one right value.
+    /// The default is `$EE`, which the SingleStepTests data uses; blargg's
+    /// `instr_test-v5` expects `$FF`.
+    pub fn set_magic(&mut self, magic: u8) {
+        self.magic = magic;
+    }
+
     fn power_on() -> Self {
         Cpu {
             regs: Registers {
@@ -102,8 +133,13 @@ impl<V: Variant> Cpu<V> {
             },
             cycles: 0,
             irq_disable_at_poll: true,
+            nmi_latch: false,
+            nmi_prev: false,
+            irq_now: false,
+            irq_prev: false,
             jammed: false,
             waiting: false,
+            magic: instructions::DEFAULT_MAGIC,
             interrupt_taken: false,
             variant: PhantomData,
         }
@@ -127,6 +163,9 @@ impl<V: Variant> Cpu<V> {
             self.regs.set_flag(flags::DECIMAL, false);
         }
         self.irq_disable_at_poll = true;
+        self.clear_nmi();
+        self.irq_now = false;
+        self.irq_prev = false;
         let low = self.read_ignoring_rdy(bus, RESET_VECTOR);
         let high = self.read_ignoring_rdy(bus, RESET_VECTOR + 1);
         self.regs.pc = u16::from_le_bytes([low, high]);
@@ -141,11 +180,12 @@ impl<V: Variant> Cpu<V> {
             self.read(bus, 0xFFFF);
         } else if self.waiting {
             self.step_while_waiting(bus);
-        } else if bus.take_nmi_edge() {
+        } else if self.nmi_prev {
+            self.clear_nmi();
             self.interrupt_taken = true;
             self.enter_interrupt(bus, NMI_VECTOR);
             self.irq_disable_at_poll = true;
-        } else if bus.irq_asserted() && !self.irq_disable_at_poll {
+        } else if self.irq_prev && !self.irq_disable_at_poll {
             self.interrupt_taken = true;
             self.enter_interrupt(bus, IRQ_VECTOR);
             self.irq_disable_at_poll = true; // entering an interrupt sets the I flag
@@ -160,12 +200,19 @@ impl<V: Variant> Cpu<V> {
     /// masked the chip just carries on with the next instruction. With
     /// neither, the chip idles.
     fn step_while_waiting(&mut self, bus: &mut impl Bus) {
+        // A waiting chip has no instruction boundary to poll at: it reacts to
+        // the lines as they are now.
         if bus.take_nmi_edge() {
+            self.nmi_latch = true;
+        }
+        self.irq_now = bus.irq_asserted();
+        if self.nmi_latch {
+            self.clear_nmi();
             self.waiting = false;
             self.interrupt_taken = true;
             self.enter_interrupt(bus, NMI_VECTOR);
             self.irq_disable_at_poll = true;
-        } else if bus.irq_asserted() {
+        } else if self.irq_now {
             self.waiting = false;
             if self.regs.flag(flags::IRQ_DISABLE) {
                 self.execute_next_instruction(bus);
@@ -244,7 +291,7 @@ impl<V: Variant> Cpu<V> {
     fn read_ignoring_rdy(&mut self, bus: &mut impl Bus, addr: u16) -> u8 {
         self.cycles += 1;
         let value = bus.read(addr);
-        self.sample_so(bus);
+        self.end_cycle(bus);
         value
     }
 
@@ -252,7 +299,7 @@ impl<V: Variant> Cpu<V> {
         self.wait_while_not_ready(bus, addr, true);
         self.cycles += 1;
         bus.write(addr, value);
-        self.sample_so(bus);
+        self.end_cycle(bus);
     }
 
     /// The read cycle that fetches an opcode: SYNC is high.
@@ -260,7 +307,7 @@ impl<V: Variant> Cpu<V> {
         self.wait_while_not_ready(bus, self.regs.pc, false);
         self.cycles += 1;
         let value = bus.read_opcode(self.regs.pc);
-        self.sample_so(bus);
+        self.end_cycle(bus);
         self.regs.pc = self.regs.pc.wrapping_add(1);
         value
     }
@@ -274,14 +321,35 @@ impl<V: Variant> Cpu<V> {
         while !bus.rdy() {
             self.cycles += 1;
             bus.stalled(addr, write);
+            self.end_cycle(bus);
         }
     }
 
-    /// A falling edge on SO sets the V flag.
-    fn sample_so(&mut self, bus: &mut impl Bus) {
+    /// The end of a clock cycle: a falling edge on SO sets the V flag, and the
+    /// interrupt lines are sampled.
+    fn end_cycle(&mut self, bus: &mut impl Bus) {
         if bus.take_so_edge() {
             self.regs.set_flag(flags::OVERFLOW, true);
         }
+        self.nmi_prev = self.nmi_latch;
+        if bus.take_nmi_edge() {
+            self.nmi_latch = true;
+        }
+        self.irq_prev = self.irq_now;
+        self.irq_now = bus.irq_asserted();
+    }
+
+    /// An NMI is being serviced (or has hijacked a `BRK`): forget the edge.
+    fn clear_nmi(&mut self) {
+        self.nmi_latch = false;
+        self.nmi_prev = false;
+    }
+
+    /// An interrupt or `BRK` entry has finished. The first instruction of the
+    /// handler always runs before another interrupt is taken.
+    fn interrupt_entered(&mut self) {
+        self.nmi_prev = false;
+        self.irq_prev = false;
     }
 
     /// Read the byte at PC and advance PC (opcodes and operand bytes).

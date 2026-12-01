@@ -27,13 +27,19 @@ pub trait Bus {
     fn write(&mut self, addr: u16, value: u8);
 
     /// Is the (level-triggered, active) IRQ line being held asserted?
+    ///
+    /// The CPU asks after every clock cycle, and, as the chip does, decides
+    /// whether to take an interrupt from the line as it was before the last
+    /// cycle of the instruction. A line that goes active during an
+    /// instruction's last cycle is therefore noticed one instruction later.
     fn irq_asserted(&mut self) -> bool {
         false
     }
 
     /// Has a falling edge occurred on the NMI line since the last call?
-    /// The CPU calls this once per poll, so implementations must clear their
-    /// "edge seen" flag when it is read.
+    /// The CPU calls this after every clock cycle, so implementations must clear
+    /// their "edge seen" flag when it is read. The same one-cycle rule applies
+    /// as for [`irq_asserted`](Bus::irq_asserted).
     fn take_nmi_edge(&mut self) -> bool {
         false
     }

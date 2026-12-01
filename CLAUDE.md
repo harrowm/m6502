@@ -17,6 +17,12 @@ a future Acorn Electron emulator and a BBC emulator.
 - Pin decisions: SYNC only on opcode fetches; NMOS waits on RDY only before reads, 65C02 also
   before writes; reset ignores RDY; stalled cycles count as clock cycles and the default
   `stalled` repeats the read (so time still advances).
+- Interrupts: the CPU samples IRQ/NMI after every cycle and decides from the state before the
+  instruction's last cycle (one handler instruction always runs after an entry; taken same-page
+  branches poll a cycle earlier; NMI hijacks BRK/IRQ if seen by the cycle-4 sample). Applied to
+  all chips (65C02 unverified). SingleStep does not test this; tests/interrupts.rs and the NES
+  blargg ROMs (tests/nes_roms.rs, tests/nes/) do. `Cpu::set_magic` sets the XAA/LXA constant
+  (default $EE for SingleStep; the blargg ROMs want $FF).
 - Where the real chip and the WDC datasheet disagree, tests follow the chip (opcode 5C = 4
   cycles, INC/DEC abs,X = 7 cycles within page). 65SC02 shares the Synertek table/data.
 

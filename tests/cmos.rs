@@ -150,11 +150,10 @@ fn d_flag_after<V: Variant>(kind: &str) -> (bool, bool) {
     let mut bus = Traced::new(program);
     let mut cpu = start::<V>(&mut bus);
     cpu.regs.set_flag(flags::IRQ_DISABLE, false);
-    cpu.step(&mut bus); // SED
-    match kind {
-        "nmi" => bus.nmi_at = Some(0),
-        "irq" => {} // handled below by a one-shot IRQ bus
-        _ => {}
+    // The interrupt has to be there before the last cycle of the SED, so
+    // that it is taken straight after.
+    if kind == "nmi" {
+        bus.nmi_at = Some(0);
     }
     if kind == "irq" {
         struct Irq(Traced);
@@ -170,10 +169,12 @@ fn d_flag_after<V: Variant>(kind: &str) -> (bool, bool) {
             }
         }
         let mut irq = Irq(bus);
+        cpu.step(&mut irq); // SED
         cpu.step(&mut irq);
         let pushed = irq.0.ram.memory[0x01FD];
         return (cpu.regs.flag(flags::DECIMAL), pushed & flags::DECIMAL != 0);
     }
+    cpu.step(&mut bus); // SED
     cpu.step(&mut bus);
     let pushed = bus.ram.memory[0x01FD];
     (cpu.regs.flag(flags::DECIMAL), pushed & flags::DECIMAL != 0)
@@ -234,9 +235,10 @@ fn an_nmi_during_brk_hijacks_it_on_the_nmos_chip_but_waits_on_the_65c02() {
     assert_eq!(after_brk, 0x3000, "the 65C02 BRK went to the BRK vector");
     assert_eq!(
         (then, took),
-        (0x4000, true),
-        "and the NMI was taken straight after, before the BRK handler's first instruction"
+        (0x3001, false),
+        "the BRK handler's first instruction runs: an interrupt entry does not poll"
     );
+    // ... and the NMI follows it.
 }
 
 // ---- BIT and the undefined opcodes ---------------------------------------------------

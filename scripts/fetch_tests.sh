@@ -6,6 +6,8 @@
 #   testdata/6502_65C02_functional_tests/   Klaus Dormann's functional tests
 #   testdata/amb5l_ca65/       ca65 port of Dormann's sources; we build the
 #                              decimal test from it (needs `brew install cc65`)
+#   testdata/nes/              NES CPU test ROMs (nestest and blargg's CPU tests) from
+#                              christopherpow/nes-test-roms, and nestest.log
 #   testdata/mre_interrupt/    prebuilt interrupt test (from the mre/mos6502 repo)
 set -euo pipefail
 
@@ -52,5 +54,18 @@ fi
 mkdir -p testdata/mre_interrupt
 curl -fsSL -o testdata/mre_interrupt/6502_interrupt_test.bin \
     https://raw.githubusercontent.com/mre/mos6502/master/tests/assets/6502_interrupt_test.bin
+
+# NES test ROMs: only the two we run. No licence is stated for them, so they are
+# fetched, never committed.
+mkdir -p testdata/nes
+if [ ! -d testdata/nes/roms/.git ]; then
+    git clone --depth 1 --filter=blob:none --sparse \
+        https://github.com/christopherpow/nes-test-roms.git testdata/nes/roms
+fi
+git -C testdata/nes/roms sparse-checkout set other instr_test-v5 instr_misc instr_timing \
+    cpu_timing_test6 branch_timing_tests cpu_dummy_reads cpu_dummy_writes cpu_exec_space \
+    cpu_interrupts_v2 cpu_reset
+git -C testdata/nes/roms pull --ff-only
+curl -fsSL -o testdata/nes/nestest.log https://www.qmtpro.com/~nes/misc/nestest.log
 
 echo "Test data ready in testdata/"

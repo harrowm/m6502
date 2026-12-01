@@ -157,6 +157,8 @@ fn starting_an_interrupt_is_not_a_sync_cycle_but_the_handlers_first_opcode_is() 
     bus.ram.memory[0x4000] = 0xEA; // NMI handler: NOP
     bus.nmi_at = Some(0);
     let mut cpu = start::<Nmos>(&mut bus);
+    cpu.step(&mut bus); // NOP, during which the NMI edge arrives
+    bus.log.clear();
     cpu.step(&mut bus); // takes the NMI
     assert!(cpu.took_interrupt());
     assert!(!bus.log.iter().any(|e| matches!(e, Event::Opcode(_))));

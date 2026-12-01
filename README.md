@@ -17,8 +17,8 @@ A cycle-accurate 6502 core for emulators, in Rust.  Very extensive automated tes
 * **Tested against established suites** (see [Testing](#testing)): Tom Harte's
   SingleStepTests for every chip (about 2.5 million cases each, checking the bus
   activity of every cycle), Klaus Dormann's functional, 65C02 extended-opcode
-  and interrupt tests, Bruce Clark's decimal-mode test, and the WDC W65C02S
-  datasheet. The undocumented NMOS opcodes are implemented.
+  and interrupt tests, Bruce Clark's decimal-mode test, the NES's nestest and
+  blargg's NES CPU tests, and the WDC W65C02S datasheet. The undocumented NMOS opcodes are implemented.
 * **Several chips.** The NMOS 6502 (Acorn Atom, Electron, BBC Model B, Apple II,
   PET, Atari...), the 6510 of the Commodore 64, the Ricoh 2A03 of the NES, and
   the CMOS 65C02 from WDC, Rockwell and Synertek (and the 65SC02). Pick the chip
@@ -108,7 +108,14 @@ assert_eq!(machine.cycles, cpu.cycles);
 
 Override `irq_asserted` (a level: true while the line is held low) and
 `take_nmi_edge` (true once per falling edge; clear your flag when it is read).
-The CPU polls them between instructions, as the chip does.
+The CPU samples both lines after every clock cycle and, as the chip does, decides
+whether to take an interrupt from the lines as they were before the last cycle of
+the instruction. So a line that goes active during an instruction's last cycle
+waits for the next instruction, the first instruction of an interrupt handler
+always runs before another interrupt is taken, an NMI that arrives early enough in
+a `BRK` or IRQ entry hijacks its vector, and a taken branch that stays on its page
+polls a cycle earlier than other instructions. This is documented for the NMOS
+chips; the 65C02 is assumed to behave the same, apart from `BRK` not being hijacked.
 
 ```rust
 use m6502::{Bus, Cpu, RamBus};
@@ -330,6 +337,8 @@ Each chip is run against established, independent test suites:
 | Dormann's 65C02 extended opcodes test | every instruction and addressing mode the 65C02 adds, including the bit instructions, and the changed decimal and `JMP` behaviour; 67 million cycles | WDC, Rockwell |
 | Dormann's interrupt test | IRQ, NMI and `BRK` handling (a prebuilt image from the [mre/mos6502](https://github.com/mre/mos6502) project, with its concurrent BRK-and-NMI check switched off) | NMOS 6502 |
 | Bruce Clark's decimal test | every `ADC` and `SBC` for every pair of operands and both carry values, checking A, N, V, Z and C | NMOS 6502 |
+| [nestest](https://www.nesdev.org/wiki/Emulator_tests) (kevtris) | official and unofficial opcodes, run from `$C000` and compared line by line with the known-good Nintendulator log: PC, registers, flags, stack pointer and cycle count for all 8,991 instructions | 2A03 |
+| blargg's NES CPU tests ([instr_test-v5, instr_misc, instr_timing, cpu_timing_test6, branch_timing_tests, cpu_dummy_reads, cpu_dummy_writes, cpu_exec_space, cpu_reset, cpu_interrupts_v2](https://github.com/christopherpow/nes-test-roms)) | every official and unofficial instruction over many combinations of registers, flags and operands, instruction and branch timing, dummy reads and writes, execution from I/O space, state after reset, and interrupt timing (CLI latency, NMI during BRK, IRQ around OAM DMA, branch delays). One of the five interrupt ROMs (NMI during IRQ entry) is off by one row in our test model and is marked `#[ignore]`. They run on a small NES model (PPU vblank and NMI, APU frame counter, OAM DMA) built for the tests | 2A03 |
 | The [WDC W65C02S datasheet](https://www.westerndesigncenter.com/wdc/documentation/w65c02s.pdf) | the opcode matrix (all 212 defined opcodes, and that every other opcode is a NOP), and the instruction times of Table 4-1 and Table 7-1 | WDC |
 
 Some behaviour no suite reaches, so the crate's own tests (in `tests/`) cover it:
@@ -367,6 +376,7 @@ cargo test                       # everything
 cargo test --test single_step    # the SingleStepTests, every chip
 OPCODE=a9 cargo test --test single_step -- --nocapture   # one opcode
 cargo test --test dormann -- --nocapture                 # Dormann and Clark
+cargo test --test nes_roms                               # nestest and blargg's NES tests
 ```
 
 ### Coverage
