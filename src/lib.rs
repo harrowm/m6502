@@ -177,7 +177,7 @@ impl<V: Variant> Cpu<V> {
         } else {
             // What the poll in the previous instruction found; the next one
             // makes a new decision.
-            let pending = std::mem::take(&mut self.pending);
+            let pending = core::mem::take(&mut self.pending);
             let (nmi, irq) = (pending & 1 != 0, pending & 2 != 0);
             if nmi {
                 self.clear_nmi();
