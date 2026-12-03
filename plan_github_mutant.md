@@ -1,6 +1,6 @@
 # Plan: mutation testing on GitHub Actions runners
 
-Status: **workflow written and tested (see "Results" at the end).** Written while the owner was
+Status: **done: the workflow works; one full run passed (see "Results" at the end).** Written while the owner was
 away; decisions are recorded here for review.
 
 ## Why
@@ -73,10 +73,40 @@ full `mutants.out` are in the artifacts.
 - **Billing.** The repository is public, so standard runners should be free; the `gh` login
   here lacks the `user` scope to check the account's plan and usage. If `m65c816` or `atom-rs`
   are private, minutes there count against the allowance.
-- **Shard count.** 16 is a first guess; see the measured times below.
+- **Shard count.** 16 gives an 18.7-minute run; 20 would give about 14 (see Results).
 - **PR check.** Do you want an `--in-diff` job on pull requests?
 - **A SingleStep-backed job** for `instructions.rs` and `huc6280.rs`: wanted?
 
 ## Results
 
-(filled in after the first run)
+First run: https://github.com/harrowm/m6502/actions/runs/47023677020 (3 December 2026, commit
+`d2b9643`, 16 shards, `-j 2` per shard on `ubuntu-latest`). **It passed.**
+
+| | |
+|---|---|
+| Mutants | 329 (all shards together) |
+| Caught | 301 |
+| Missed | **0** |
+| Timed out (counted as caught) | 3 (`Bus::rdy -> false`, `Bus::stalled -> ()`, `wait_while_not_ready` `delete !`, as expected) |
+| Unviable (do not compile) | 25 |
+| Wall time, whole run | **18 min 39 s** (was about 2 hours on the owner's Mac) |
+| Shard times | shortest 12.6 min (shard 2), longest 18.2 min (shard 6), 20 or 21 mutants each |
+| Baseline build per shard | 44 to 50 s |
+| Time per mutant | about 40 to 50 s (locally 150 to 500 s, while the Mac was loaded) |
+| Total runner time | about 225 runner-minutes (sum of the shard times) |
+| Report job | 5 s, success: all 16 shards reported, 0 missed |
+
+Notes:
+
+- Round-robin sharding worked: the shards are within about 40% of each other (12.6 to 18.2 min)
+  and every shard has 20 or 21 mutants. Slice sharding would have given far worse imbalance,
+  because the `control.rs` mutants are the slow ones.
+- No workflow problems were found: the prebuilt `cargo-mutants`, the artifacts (v4) and the merged
+  report all worked first time.
+- **Shard count: kept at 16.** The wall time is the slowest shard: about 1 min of baseline plus
+  (mutants per shard) x 45 s. 20 shards would give about 16 or 17 mutants each and roughly 14
+  minutes, but 20 is the free plan's concurrent-job limit as far as I know, so any more would
+  queue and not help. 32 shards would run in two waves, with no gain. Raise it to 20 if the
+  18-minute wall time matters.
+- Cost: about 225 runner-minutes per run, free on a public repository.
+
