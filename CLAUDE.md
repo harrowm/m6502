@@ -2,7 +2,7 @@
 
 Cycle-accurate 6502-family CPU core in Rust, `no_std` (+alloc), no `unsafe`, optional `serde`.
 Licence MIT OR Apache-2.0 (MIT is the one GPL-2.0-only users such as atom-rs rely on).
-GitHub: harrowm/m6502. crates.io: `m6502` (0.4.1 published; 0.4.2 = metadata, README table, trace example, CHANGELOG.md). Used by `~/atom-rs`; intended for
+GitHub: harrowm/m6502. crates.io: `m6502` (0.4.2 published 2026-12-03, GitHub release v0.4.2; CHANGELOG.md has the history). Used by `~/atom-rs`; intended for
 a future Acorn Electron emulator and a BBC emulator.
 
 ## Design
@@ -56,7 +56,10 @@ a future Acorn Electron emulator and a BBC emulator.
   seddon) are checked with `cargo mutants` over lib/control/addressing/opcodes/model/bus/registers/
   variant/disasm (command in README "Running them"). Every non-equivalent mutant is caught;
   the equivalent ones are in `.cargo/mutants.toml` with reasons (line:col, so refresh them if lines
-  move). Handler edits rebuild all the inlined dispatch, so each mutant takes minutes.
+  move). Handler edits rebuild all the inlined dispatch, so each mutant took minutes on the loaded Mac
+  (compile cost of the generated dispatch vs `main` before 0.4.1 is NOT measured yet).
+  Remote run: `.github/workflows/mutants.yml`, manual (`gh workflow run mutants.yml`), 16 round-robin
+  shards, ~19 min wall, 0 missed on 2026-12-03; design and results in plan_github_mutant.md.
 
 ## Commands
 
@@ -79,8 +82,11 @@ SingleStep suites append their case count (CI uses it for the badge).
 
 ## Releasing
 
-Bump `version`, commit, push (CI must be green; CI commits badges to `main`, so
-`git pull --rebase` first), `cargo publish`, then `git tag vX.Y.Z && git push origin vX.Y.Z`.
+Bump `version`, commit, push (CI must be green, ~20 min; CI commits badges to `main`, so
+`git pull --rebase` first), `cargo publish`, then `git tag vX.Y.Z && git push origin vX.Y.Z` and
+`gh release create`. Publish from a clean `git worktree` at the release commit (untracked files
+make `cargo publish` fail, and must not be packaged). `plan_*.md` are excluded from the crate.
+CI sometimes fails on an apt/network flake in the "Install cc65" step: `gh run rerun --failed`.
 **Publishing cannot be undone: only publish when the owner asks.** The crates.io token is
 saved in `~/.cargo/credentials.toml` (the owner should rotate it: it was pasted into a chat).
 Log in with `echo TOKEN | cargo login` (cargo ignores a token given as an argument).
@@ -92,6 +98,27 @@ Log in with `echo TOKEN | cargo login` (cargo ignores a token given as an argume
 - End commits with `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`; use
   `git commit -F file` (backticks in `-m` are executed by the shell). They/them for people
   whose pronouns are unstated. Document decisions made while the owner is away.
+
+## Files and state (2026-12-03)
+
+- `plan_dispatch.md` (generated-dispatch plan, done), `plan_visibility.md` (README/metadata/outreach
+  plan, mostly done), `plan_github_mutant.md` (sharded mutation testing, done). `plan_posts.md`
+  holds draft forum posts for the owner to post themself; it is deliberately untracked and listed in
+  `.git/info/exclude` (local only: recreate that line on a fresh clone if the file is restored).
+- `examples/gen_dispatch.rs` generates `src/dispatch.rs` (CI diffs it); `examples/trace.rs` prints bus cycles.
+- Hand-written tests added from mutation testing: `tests/state.rs`, `tests/traces.rs`.
+
+## Open items
+
+- Owner posts the announcements (drafts in plan_posts.md); ask atom-rs to link back here.
+- Not measured: debug compile-time cost of the dispatch; thumb `.text` and `AnyCpu` size change.
+- Optional: `cargo mutants --in-diff` job on PRs; a SingleStep-backed mutation job for
+  instructions.rs and huc6280.rs (neither built).
+- BBC Master 65C12: README says use `Mos65SC02` (no bit instructions, no WAI/STP). Sources
+  disagree on the shape of its undefined-opcode NOPs ($x7/$xF as 1-byte NOPs per one wiki); we use
+  the Synertek data. Master Turbo's internal CPU may have the Rockwell bit instructions.
+- The other Claude session working in `~/m65C816` shares this machine's CPU: do not start heavy
+  jobs (cargo mutants, full builds) without checking `uptime`; kill by exact PID, never `pkill -f`.
 
 ## Next: the 65C816
 
