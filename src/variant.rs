@@ -130,7 +130,7 @@ pub struct Ricoh2A03;
 
 /// The WDC 65C02 (W65C02S): the CMOS 6502 with every extra instruction the
 /// Rockwell and Synertek parts have (`RMB`, `SMB`, `BBR`, `BBS`) and `WAI` and
-/// `STP`. The chip in the BBC Master and many later machines.
+/// `STP`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Wdc65C02;
 
@@ -144,7 +144,8 @@ pub struct Rockwell65C02;
 pub struct Synertek65C02;
 
 /// The 65SC02 (GTE, CMD): the same instruction set as the Synertek 65C02. It
-/// is tested against the Synertek chip's data, as there is none of its own.
+/// is tested against the Synertek chip's data, as there is none of its own. Use it for
+/// the BBC Master 128 and Master Compact: their "65C12" runs this instruction set.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Mos65SC02;
 

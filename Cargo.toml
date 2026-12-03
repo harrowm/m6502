@@ -1,15 +1,15 @@
 [package]
 name = "m6502"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2024"
 rust-version = "1.85"
-description = "A cycle-accurate 6502 core: every bus access in order, dummy cycles included. NMOS 6502, 6510, NES 2A03, WDC/Rockwell/Synertek 65C02; no_std"
+description = "Cycle-accurate no_std CPU core for the NMOS 6502, 6510, NES 2A03, WDC/Rockwell/Synertek 65C02 and HuC6280, tested against SingleStepTests and a transistor-level simulation"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/harrowm/m6502"
 readme = "README.md"
-keywords = ["6502", "emulator", "cpu", "retro", "no_std"]
+keywords = ["6502", "emulator", "nes", "65c02", "huc6280"]
 categories = ["emulators", "no-std"]
-exclude = [".github", "badges", "scripts", "coverage-floors.txt", "rustfmt.toml"]
+exclude = [".github", "badges", "scripts", "coverage-floors.txt", "rustfmt.toml", "plan_*.md"]
 
 [package.metadata.docs.rs]
 # Show the optional `serde` items on docs.rs.

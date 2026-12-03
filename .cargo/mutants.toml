@@ -1,0 +1,39 @@
+# Mutants that cannot be told apart from the original code. Each is an equivalent mutant, checked
+# by hand; every other mutant in the hand-written-test run is caught (see CLAUDE.md).
+#
+# The patterns name the line and column, so that a real mutant on the same line of a function is
+# not hidden; if code above one of these lines moves, refresh the numbers with
+#   cargo mutants --list --re 'with \^'
+exclude_re = [
+    # `a | b` where `a` and `b` have no bits in common, so `^` gives the same value: two byte
+    # masks, the stack page and the stack pointer, the bank and offset bits, the NMI and IRQ bits,
+    # the I and unused flags.
+    'src/lib.rs:383:60: replace \| with \^ in Cpu<V>::physical',
+    'src/lib.rs:426:49: replace \| with \^ in Cpu<V>::poll',
+    'src/lib.rs:503:39: replace \| with \^ in Cpu<V>::push',
+    'src/lib.rs:509:38: replace \| with \^ in Cpu<V>::pull',
+    'replace \| with \^ in Cpu<V>::power_on',
+    'replace \| with \^ in Cpu<V>::reset',
+    'src/addressing.rs:108:47: replace \| with \^ in Cpu<V>::add_index',
+    'src/control.rs:40:58: replace \| with \^ in Cpu<V>::branch',
+    'src/control.rs:66:52: replace \| with \^ in Cpu<V>::jmp',
+    'src/control.rs:73:47: replace \| with \^ in Cpu<V>::jmp',
+    'src/control.rs:82:44: replace \| with \^ in Cpu<V>::jsr',
+    'src/control.rs:92:44: replace \| with \^ in Cpu<V>::rts',
+    'src/control.rs:104:44: replace \| with \^ in Cpu<V>::rti',
+    'src/control.rs:122:52: replace \| with \^ in Cpu<V>::stack_op',
+    # `p | BREAK | UNUSED` mutated to `p | BREAK ^ UNUSED`: `^` binds tighter than `|` in Rust, so
+    # it is `p | (BREAK ^ UNUSED)`, which is `p | 0x30`, the same value.
+    'src/control.rs:119:77: replace \| with \^ in Cpu<V>::stack_op',
+    'src/control.rs:147:51: replace \| with \^ in Cpu<V>::brk',
+    # `base_high` of an operand made by `Operand::at` is never read (only the indexed modes'
+    # operands reach the unstable stores that use it).
+    'src/addressing.rs:20:30: replace >> with << in Operand::at',
+    # `pending` is already 0 whenever an interrupt entry ends and wherever `clear_nmi` is called,
+    # so resetting it again changes nothing.
+    'src/lib.rs:447:22: replace &= with \|= in Cpu<V>::clear_nmi',
+    'src/lib.rs:447:25: delete ! in Cpu<V>::clear_nmi',
+    'src/lib.rs:453:9: replace Cpu<V>::interrupt_entered with \(\)',
+    # The HuC6280 never calls `execute_opcode`: `huc_instruction` runs its instructions.
+    'src/variant.rs:186:9: replace <impl Variant for Huc6280>::execute_opcode with \(\)',
+]

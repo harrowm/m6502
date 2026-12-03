@@ -6,34 +6,23 @@
 [![crates.io](https://img.shields.io/crates/v/m6502.svg)](https://crates.io/crates/m6502)
 [![docs.rs](https://docs.rs/m6502/badge.svg)](https://docs.rs/m6502)
 
-A cycle-accurate 6502 core for emulators, in Rust.  Very extensive automated testing.
+A cycle-accurate CPU core for 6502-family emulators, in Rust: the NMOS 6502, the
+6510, the NES's 2A03, the 65C02 and the PC Engine's HuC6280. It makes every bus access
+the real chip makes, in the same order, and it is checked against independent test suites
+and a simulation of the original chip's transistors.
 
-* **Every bus access, in order.** The core makes the same reads and writes, in
-  the same order, as the real chip, including the "dummy" cycles (the extra read
-  when an indexed address crosses a page, the double write of a
-  read-modify-write instruction). Because each access is one clock cycle, your
-  machine can advance its video, timers and sound inside `Bus::read` and
-  `Bus::write` and stay in step with the processor.
-* **Tested against established suites** (see [Testing](#testing)): Tom Harte's
-  SingleStepTests for every chip (about 2.5 million cases each, checking the bus
-  activity of every cycle), Klaus Dormann's functional, 65C02 extended-opcode
-  and interrupt tests, Bruce Clark's decimal-mode test (NMOS and 65C02), the NES's
-  nestest and blargg's NES CPU tests, Tom Seddon's undocumented-opcode tests, a
-  cycle-by-cycle comparison with a transistor-level simulation of the 6502 (with
-  random interrupts), and the WDC W65C02S datasheet. The undocumented NMOS opcodes
-  are implemented.
-* **Several chips.** The NMOS 6502 (Acorn Atom, Electron, BBC Model B, Apple II,
-  PET, Atari...), the 6510 of the Commodore 64, the Ricoh 2A03 of the NES,
-  the CMOS 65C02 from WDC, Rockwell and Synertek (and the 65SC02), and the
-  Hudson HuC6280 of the PC Engine / TurboGrafx-16 and SuperGrafx. Pick the chip
-  at compile time (`Cpu<V>`) or at run time (`AnyCpu`).
-* **Fast.** Over a thousand times the speed of a 1 MHz 6502 on an Apple M4 (see
-  [Speed](#speed)).
-* **`no_std`**, no `unsafe`, no required dependencies. Optional `serde` support
-  saves and restores a CPU.
-* Interrupts are modelled closely: NMI edges, level-triggered IRQ, the one
-  instruction delay after `CLI`, `SEI` and `PLP`, and (on the NMOS chips) an NMI
-  that hijacks a `BRK` or IRQ in progress.
+| | |
+|---|---|
+| **Every bus access, in order** | The same reads and writes as the real chip, including the "dummy" cycles (the extra read when an indexed address crosses a page, the double write of a read-modify-write instruction). Each access is one clock cycle, so your machine can advance its video, timers and sound inside `Bus::read` and `Bus::write` and stay in step with the processor. |
+| **Chips** | NMOS 6502 (Acorn Atom, Electron, BBC Model B, Apple II, PET, Atari...), the Commodore 64's 6510, the NES's Ricoh 2A03, the CMOS 65C02 from WDC, Rockwell and Synertek (and the 65SC02, the instruction set of the BBC Master's 65C12), and the Hudson HuC6280 of the PC Engine / TurboGrafx-16 and SuperGrafx. Chosen at compile time (`Cpu<V>`) or at run time (`AnyCpu`). The undocumented NMOS opcodes are implemented. |
+| **Tested** | Tom Harte's SingleStepTests for every chip (about 2.5 million cases each, checking the bus activity of every cycle); Klaus Dormann's functional, 65C02 extended-opcode and interrupt tests; Bruce Clark's decimal-mode test; nestest and blargg's NES CPU tests; Tom Seddon's undocumented-opcode tests; a cycle-by-cycle comparison with a transistor-level simulation of the NMOS 6502 under random interrupts; and the WDC W65C02S datasheet. See [Testing](#testing). |
+| **Interrupts** | NMI edges, level-triggered IRQ, the one-instruction delay after `CLI`, `SEI` and `PLP`, and on the NMOS chips an NMI that hijacks a `BRK` or IRQ in progress. |
+| **Fast** | About 1,000 to 1,100 million cycles a second (over a thousand times a 1 MHz 6502) on an Apple M4 with a plain RAM bus, and about 900 million with real IRQ and NMI lines. A real machine's bus is slower; see [Speed](#speed). |
+| **Portable** | `no_std`, no `unsafe`, no required dependencies. Optional `serde` support saves and restores a CPU. |
+| **Used by** | [atom-rs](https://github.com/harrowm/atom-rs), an Acorn Atom emulator. |
+
+To see the cycles for yourself, run `cargo run --example trace`: it prints every bus
+access of a few instructions, dummy cycles included.
 
 ## A first program
 
@@ -188,11 +177,11 @@ The chips so far:
 | `NmosRevA` | the earliest MOS 6502 (before about mid-1976) | the first KIM-1s and Apple Is | `ROR` does not work: it shifts left and leaves the carry alone (measured for `ROR A` only; the memory forms are assumed to match) |
 | `Mos6510` | MOS 6510 | Commodore 64 | same core; its I/O port at `$00`/`$01` is for your `Bus` |
 | `Ricoh2A03` | Ricoh 2A03 / 2A07 | NES, Famicom | `ADC` and `SBC` are always binary |
-| `Wdc65C02` | WDC 65C02 (W65C02S) | the BBC Master family, Apple IIc and enhanced IIe, many later machines | the CMOS instruction set (`BRA`, `STZ`, `PHX`, `TSB`, `RMB`, `BBR`, `WAI`, `STP`...), valid decimal flags, fixed `JMP (a)`, `D` cleared by interrupts, no NMI hijack of `BRK` |
+| `Wdc65C02` | WDC 65C02 (W65C02S) | Apple IIc and enhanced IIe, many later machines | the CMOS instruction set (`BRA`, `STZ`, `PHX`, `TSB`, `RMB`, `BBR`, `WAI`, `STP`...), valid decimal flags, fixed `JMP (a)`, `D` cleared by interrupts, no NMI hijack of `BRK` |
 | `Rockwell65C02` | Rockwell 65C02 | | the WDC chip without `WAI` and `STP` |
 | `Synertek65C02` | Synertek 65C02 | | also without the bit instructions (`RMB`, `SMB`, `BBR`, `BBS`); the opcodes become NOPs |
 | `Huc6280` | Hudson HuC6280 (and the HuC6280A, which differs only in its sound unit) | PC Engine, TurboGrafx-16, SuperGrafx | a 65C02 with the Rockwell bit instructions, about twenty more instructions (block transfers `TII`/`TAI`/..., `SXY`, `BSR`, `TST`, `TAM`/`TMA`, `ST0`-`ST2`, the `T` flag), its own timing, eight memory-mapping registers, the zero page and stack at `$2000`/`$2100`, and its own vectors. See below |
-| `Mos65SC02` | 65SC02 (GTE, CMD) | | the same instruction set as the Synertek chip; tested with its data, as there is none of its own |
+| `Mos65SC02` | 65SC02 (GTE, CMD), and the 65C12 of the BBC Master 128 and Compact | BBC Master 128, Master Compact | the same instruction set as the Synertek chip (no `RMB`, `SMB`, `BBR`, `BBS`, `WAI` or `STP`); tested with its data, as there is none of its own |
 
 ### The HuC6280
 
@@ -276,8 +265,9 @@ to him and to those projects.
 
 `Model` lists every 6502-family chip, including two that are not in this crate:
 the 65C816 and 65C802 are a different core with 24-bit addresses and live in the
-separate `m65C816` crate. `AnyCpu` builds the others from a `Model`. It **panics**
-for a chip that is not here (the message says to use the `m65C816` crate), so a
+separate [`m65c816`](https://crates.io/crates/m65c816) crate
+([source](https://github.com/harrowm/m65c816)). `AnyCpu` builds the others from a `Model`. It **panics**
+for a chip that is not here (the message says to use the `m65c816` crate), so a
 missing chip can never quietly run as the wrong one; `try_new` returns an error
 instead.
 
@@ -290,7 +280,7 @@ assert_eq!(cpu.model(), Model::Ricoh2A03);
 assert!(Model::Mos6510.is_implemented());
 assert!(Model::Wdc65C02.is_implemented());
 assert!(Model::Hudson6280.is_implemented());
-// The 65C816 is a different core, in the `m65C816` crate.
+// The 65C816 is a different core, in the `m65c816` crate.
 assert!(!Model::Wdc65C816.is_implemented());
 assert!(AnyCpu::try_new(Model::Wdc65C816).is_err());
 ```
@@ -391,7 +381,8 @@ assert_eq!(second.text, "JMP $0300");
 * **Timing of the rest of the machine.** The core knows nothing of video, sound
   or timers; they belong in your `Bus`.
 * **The 65C816 and 65C802.** They are in the `Model` list but live in a separate
-  crate (`m65C816`): asking for one here is refused rather than approximated.
+  crate, [`m65c816`](https://crates.io/crates/m65c816) ([source](https://github.com/harrowm/m65c816)):
+  asking for one here is refused rather than approximated.
 * **Anything beyond the pins above**: no `BE` (bus enable), `MLB` (memory lock)
   or `VPB` (vector pull) outputs, and no `PHI1`/`PHI2` clock phases. The core
   works in whole clock cycles.
@@ -448,8 +439,24 @@ Some behaviour no suite reaches, so the crate's own tests (in `tests/`) cover it
   ignoring `RDY`, a `BVC *` wait ended by `SO`).
 * `wai_stp.rs`: `WAI` and `STP`, which the SingleStepTests leave out (they cannot
   be tested one instruction at a time) and Dormann's test is built without.
+* `state.rs` and `traces.rs`: the reset sequence, the power-up status, the
+  `XAA`/`LXA` constant, the HuC6280's mapping registers and clock speed, and
+  hand-checked bus traces for branches (including the second interrupt poll of a
+  page-crossing branch), `JMP`, `JSR`/`RTS`/`RTI`, the stack instructions, the
+  status pushed by `BRK` and interrupts, the 65C02 bit instructions and indexed
+  addressing.
 * Unit tests for the chip catalogue, the opcode tables and the disassembler, and
   every example in this README, which is run as a doctest.
+
+These hand-written tests were checked with mutation testing
+([`cargo-mutants`](https://mutants.rs)): it changes the crate's code one small
+step at a time (flipping an operator, swapping a constant, emptying a function)
+and counts how many changes the tests notice. Run against the source files these
+tests are meant to cover (everything except the instruction ALU, which the
+SingleStepTests check, and the HuC6280's instruction file), every change is caught
+except those that cannot change the program's behaviour, such as `a | b` becoming
+`a ^ b` when the two share no bits. Those are listed, with the reason for each,
+in `.cargo/mutants.toml`.
 
 Where the real chip and the datasheet disagree, the tests follow the chip (the
 SingleStepTests were recorded from real chips) and say so: opcode `5C` takes 4
@@ -471,6 +478,18 @@ cargo test --test dormann -- --nocapture                 # Dormann and Clark
 cargo test --test nes_roms                               # nestest and blargg's NES tests
 cargo test --test tom_seddon                             # undocumented opcodes and BCD (about 2 minutes unoptimised)
 PERFECT_CASES=4000 PERFECT_SEED=2 cargo test --release --test perfect6502   # more random programs against the simulation
+```
+
+To repeat the mutation check of the hand-written tests (it takes a while: every change
+rebuilds the crate):
+
+```sh
+cargo install cargo-mutants
+cargo mutants --all-features -f src/lib.rs -f src/control.rs -f src/addressing.rs \
+    -f src/opcodes.rs -f src/model.rs -f src/bus.rs -f src/registers.rs \
+    -f src/variant.rs -f src/disasm.rs -- --lib --test interrupts --test cmos \
+    --test pins --test wai_stp --test datasheet --test rev_a --test dispatch \
+    --test state --test traces
 ```
 
 ### Coverage

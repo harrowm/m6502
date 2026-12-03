@@ -2,7 +2,7 @@
 
 Cycle-accurate 6502-family CPU core in Rust, `no_std` (+alloc), no `unsafe`, optional `serde`.
 Licence MIT OR Apache-2.0 (MIT is the one GPL-2.0-only users such as atom-rs rely on).
-GitHub: harrowm/m6502. crates.io: `m6502` (0.3.0 published; 0.4.0 adds the HuC6280). Used by `~/atom-rs`; intended for
+GitHub: harrowm/m6502. crates.io: `m6502` (0.4.1 published; 0.4.2 = metadata, README table, trace example, CHANGELOG.md). Used by `~/atom-rs`; intended for
 a future Acorn Electron emulator and a BBC emulator.
 
 ## Design
@@ -51,6 +51,12 @@ a future Acorn Electron emulator and a BBC emulator.
   mode; `execute` and the handlers are `#[inline(always)]` so the compiler specialises each
   opcode. `Variant::execute_opcode` picks the table. `decode` remains for the disassembler and
   the HuC6280. Measured (A/B, quiet M-series Mac): 1.3x plain bus, 1.6x with `--lines`.
+
+- Mutation testing: the hand-written tests (everything but single_step/huc6280/dormann/nes/perfect/
+  seddon) are checked with `cargo mutants` over lib/control/addressing/opcodes/model/bus/registers/
+  variant/disasm (command in README "Running them"). Every non-equivalent mutant is caught;
+  the equivalent ones are in `.cargo/mutants.toml` with reasons (line:col, so refresh them if lines
+  move). Handler edits rebuild all the inlined dispatch, so each mutant takes minutes.
 
 ## Commands
 
